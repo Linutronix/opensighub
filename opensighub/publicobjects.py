@@ -4,7 +4,7 @@
 
 import contextlib
 import tempfile
-from collections.abc import MutableMapping
+from collections.abc import MutableMapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from multiprocessing.managers import SyncManager
@@ -55,6 +55,15 @@ class PublicObjectCache:
 
     def public_key(self, key_uri: Pkcs11Uri) -> Path:
         return self.exported_from_pkcs11(replace(key_uri, type=Pkcs11ObjectType.PUBLIC))
+
+    def certificate_bundle(self, key_uris: Sequence[Pkcs11Uri]) -> Path:
+        """Concatenate the certificates of the keys into one PEM file."""
+        assert self.export_dir
+        with tempfile.NamedTemporaryFile(
+            "w", delete=False, dir=self.export_dir.name, suffix=".pem"
+        ) as bundle:
+            bundle.write("".join(self.certificate(uri).read_text() for uri in key_uris))
+        return Path(bundle.name)
 
     def exported_from_pkcs11(self, uri: Pkcs11Uri) -> Path:
         assert self.export_dir

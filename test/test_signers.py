@@ -7,8 +7,9 @@ import subprocess
 import pytest
 
 from opensighub.cli import UefiVarSignCmd, sign_main
-from opensighub.config import Config, Hab4SigningCfg, RawSigningCfg
+from opensighub.config import Config, Hab4SigningCfg, RawSigningCfg, SigningKey, UefiSigningCfg
 from opensighub.publicobjects import PublicObjectCache
+from opensighub.setup import QualifiedSignerPath, setup_exportcert, setup_genkey
 from opensighub.signers import (
     Hab4Sign,
     LinuxModuleSign,
@@ -23,7 +24,7 @@ from opensighub.signers import (
     UefiVariableSign,
     UefiVariableSignJob,
 )
-from opensighub.util import OpensighubError
+from opensighub.util import BasicConstraints, KeyProperties, OpensighubError, Pkcs11Uri
 
 
 @pytest.mark.integration
@@ -281,3 +282,77 @@ def test_signing_pool_raises_error_of_unready_signer(tmp_path):
         job = SwuSignJob(tmp_path / "in.swu", tmp_path / "out.swu")
         with pytest.raises(OpensighubError, match='Profile "default": no key assigned to swu'):
             SigningPool(registry, 1).sign([job])
+
+
+@pytest.fixture
+def chain_config(softhsm, tmp_path, sample_pin_file):
+    """Root -> intermediate -> leaf on a fresh token, the leaf used for uefi and swu."""
+    config = Config.from_dict({}, source=tmp_path / "config.yaml")
+    for key_id, issuer, basic_constraints, use_for in (
+        ("test-root", None, BasicConstraints(ca=True), []),
+        ("test-int", "test-root", BasicConstraints(ca=True), []),
+        (
+            "test-leaf",
+            "test-int",
+            None,
+            [QualifiedSignerPath.parse("uefi"), QualifiedSignerPath.parse("swu")],
+        ),
+    ):
+        setup_genkey(
+            config,
+            key_id,
+            KeyProperties(bits=2048),
+            token="SoftHSM",
+            pin_source=str(sample_pin_file),
+            use_for=use_for,
+            issuer=issuer,
+            basic_constraints=basic_constraints,
+        )
+    root = tmp_path / "root.pem"
+    setup_exportcert(config, "test-root", outfile=root)
+    return config, root
+
+
+@pytest.mark.integration
+def test_uefi_sign_embeds_intermediates(chain_config, sample_efi_file, tmp_path):
+    config, root = chain_config
+    signature = tmp_path / "signature.pk7"
+    with PublicObjectCache() as cc:
+        UefiSign(cc, config.uefi.verified()).sign(sample_efi_file, signature)
+    subprocess.check_call(["sbverify", "--cert", root, "--detached", signature, sample_efi_file])
+
+
+@pytest.mark.integration
+def test_swu_sign_embeds_intermediates(chain_config, swu_file, tmp_path):
+    config, root = chain_config
+    signed = tmp_path / "signed.swu"
+    with PublicObjectCache() as cc:
+        SwuSign(cc, config.swu.verified()).sign(swu_file, signed)
+    extracted = tmp_path / "extracted"
+    extracted.mkdir()
+    subprocess.run(["cpio", "-id"], input=signed.read_bytes(), cwd=extracted, check=True)
+    subprocess.check_call(
+        ["openssl", "cms", "-verify", "-binary", "-inform", "DER", "-purpose", "any"]
+        + ["-in", extracted / "sw-description.sig", "-content", extracted / "sw-description"]
+        + ["-CAfile", root, "-out", "/dev/null"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("variable", "warning"),
+    [
+        ("db", "Ensure 'acme-signer' is enrolled in PK or 'acme-ca' is enrolled in KEK."),
+        ("KEK", "Ensure 'acme-signer' is enrolled in PK."),
+        ("myvar", None),
+    ],
+)
+def test_uefi_variable_sign_validate_job_warns_about_intermediates(caplog, variable, warning):
+    root = SigningKey(Pkcs11Uri(token="t", object="acme-root"), cfg_id_init="acme-root")
+    ca = SigningKey(Pkcs11Uri(token="t", object="acme-ca"), root, cfg_id_init="acme-ca")
+    signer = SigningKey(Pkcs11Uri(token="t", object="acme-signer"), ca, cfg_id_init="acme-signer")
+    with PublicObjectCache() as cache, caplog.at_level("WARNING", logger="opensighub"):
+        UefiVariableSign(cache, UefiSigningCfg(key=signer)).validate_job(variable)
+    if warning is None:
+        assert "cannot embed" not in caplog.text
+    else:
+        assert f"sbvarsign cannot embed intermediate certificates. {warning}" in caplog.text
