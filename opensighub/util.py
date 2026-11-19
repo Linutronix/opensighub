@@ -15,6 +15,7 @@ from typing import Any, ClassVar, Self
 from urllib.parse import quote, unquote, unquote_to_bytes
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from cryptography.x509.oid import NameOID
 
@@ -300,6 +301,16 @@ class KeyStatus(StrEnum):
     OFFLINE = "offline"
     AVAILABLE = "available"
     LOGIN_REQUIRED = "loginrequired"
+
+
+def x509_issued_by(cert: Path, issuer_cert: Path) -> bool:
+    try:
+        x509_load(cert.read_bytes(), str(cert)).verify_directly_issued_by(
+            x509_load(issuer_cert.read_bytes(), str(issuer_cert))
+        )
+    except (ValueError, TypeError, InvalidSignature):
+        return False
+    return True
 
 
 def x509_load(data: bytes, source: str) -> x509.Certificate:

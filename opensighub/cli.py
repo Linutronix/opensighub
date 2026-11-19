@@ -898,6 +898,7 @@ def parse_args(arg_list: list[str] | None = None) -> SigningCmd | SetupCmd:
             config_path=Path(args.config),
             output=Path(args.output),
             key_id=args.key_id,
+            assume_yes=args.yes,
         )
     if args.command == "setup" and args.setup_command == "assign":
         return AssignCmd(
@@ -1048,7 +1049,7 @@ def run_setup(run_config: SetupCmd) -> None:
             assume_yes=run_config.assume_yes,
         )
     elif isinstance(run_config, DelKeyCmd):
-        setup.setup_delkey(run_config.config, run_config.key_id)
+        setup.setup_delkey(run_config.config, run_config.key_id, run_config.assume_yes)
     elif isinstance(run_config, AssignCmd):
         setup.setup_assign(
             run_config.config, run_config.key_id, run_config.signers, run_config.assume_yes
