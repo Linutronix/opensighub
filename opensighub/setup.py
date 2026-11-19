@@ -33,6 +33,7 @@ from opensighub.util import (
     X509Info,
     raise_if_tool_missing,
     x509_cert_pubkey_hash,
+    x509_issued_by,
 )
 
 logger = logging.getLogger("opensighub")
@@ -335,13 +336,20 @@ def setup_unassign(config: Config, signers: Sequence[QualifiedSignerPath]) -> No
     config.save()
 
 
-def setup_delkey(config: Config, key_id: str) -> None:
+def setup_delkey(config: Config, key_id: str, assume_yes: bool = False) -> None:
     raise_if_tool_missing("p11-kit")
     if config._source is None:
         raise OpensighubError("Config has no source path to save to")
     signing_key = config.signing_keys.get(key_id)
     if signing_key is None:
         raise OpensighubError(f"No signing key '{key_id}'")
+    subjects = config.issued_by(key_id)
+    if subjects:
+        confirm_yn(
+            f"key '{key_id}' is the issuer of {', '.join(subjects)}, delete it",
+            f"Key '{key_id}' is the issuer of {', '.join(subjects)}. Pass -y/--yes to delete it.",
+            assume_yes,
+        )
     key_uri = signing_key.pkcs11_uri
     deleted = P11Kit.delete_key_and_cert(key_uri)
     from_token = f" from {key_uri.token}" if key_uri.token else ""
@@ -349,6 +357,8 @@ def setup_delkey(config: Config, key_id: str) -> None:
         logger.info(f"Certificate '{key_id}' deleted{from_token}.")
     if deleted & {Pkcs11ObjectType.PRIVATE, Pkcs11ObjectType.PUBLIC}:
         logger.info(f"Key '{key_id}' deleted{from_token}.")
+    for subject in subjects:
+        config.signing_keys[subject].issuer = None
 
     config.remove_signing_key(key_id)
     config.save()
@@ -364,18 +374,12 @@ def setup_importcert(
 
     if not cert_path.exists():
         raise OpensighubError(f"Certificate file '{cert_path}' not found")
-    cert_hash = x509_cert_pubkey_hash(cert_path)
 
     if key_id is not None:
-        signing_key = config.signing_keys.get(key_id)
-        if signing_key is None:
+        if key_id not in config.signing_keys:
             raise OpensighubError(f"Signing key '{key_id}' not configured")
-        key_uri = signing_key.pkcs11_uri
-        if OpenSSL.pubkey_hash(key_uri) != cert_hash:
-            raise OpensighubError(
-                f"Certificate '{cert_path}' does not match the public key of '{key_id}'"
-            )
     else:
+        cert_hash = x509_cert_pubkey_hash(cert_path)
         key_info = get_key_info(config, [KeyInfoColumn.KEYID, KeyInfoColumn.PUBKEY_HASH])
         matches = [row[0] for row in key_info if row[1] == cert_hash]
         if not matches:
@@ -386,8 +390,9 @@ def setup_importcert(
                 "Use --key-id to disambiguate."
             )
         key_id = matches[0]
-        key_uri = config.signing_keys[key_id].pkcs11_uri
 
+    key_uri = config.signing_keys[key_id].pkcs11_uri
+    _validate_cert_binding(config.signing_keys[key_id], cert_path)
     token_uri = Pkcs11Uri(token=key_uri.token, qattr=key_uri.qattr)
     cert_uri = replace(key_uri, type=Pkcs11ObjectType.CERT)
     key = P11Kit.resolve(replace(key_uri, type=Pkcs11ObjectType.PUBLIC))
@@ -402,6 +407,18 @@ def setup_importcert(
 
     P11Kit.import_object(token_uri, cert_path, key_id, key[Pkcs11ObjectType.PUBLIC].uri.id)
     logger.info(f"Certificate imported for key '{key_id}'.")
+
+
+def _validate_cert_binding(key: SigningKey, cert: Path) -> None:
+    if OpenSSL.pubkey_hash(key.pkcs11_uri) != x509_cert_pubkey_hash(cert):
+        raise OpensighubError(f"Certificate does not match the public key of '{key.cfg_id}'")
+    if key.issuer is not None:
+        with PublicObjectCache() as certs:
+            if not x509_issued_by(cert, certs.certificate(key.issuer.pkcs11_uri)):
+                raise OpensighubError(
+                    f"Certificate of '{key.cfg_id}' was not issued by its issuer "
+                    f"'{key.issuer.cfg_id}'"
+                )
 
 
 def setup_exportcert(

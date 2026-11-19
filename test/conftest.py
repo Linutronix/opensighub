@@ -17,8 +17,8 @@ import pytest
 import yaml
 
 from opensighub.config import Config
-from opensighub.tools import P11Kit
-from opensighub.util import Pkcs11ObjectType
+from opensighub.tools import OpenSSL, P11Kit
+from opensighub.util import BasicConstraints, Pkcs11ObjectType, Subject
 
 
 def pytest_collection_modifyitems(items):
@@ -411,6 +411,23 @@ def token_cert(unit_config, tmp_path):
         return cert
 
     return _make_token_cert
+
+
+@pytest.fixture
+def self_signed_cert(unit_config, tmp_path):
+    """Issue a self-signed certificate for a key in unit_config, bypassing its issuer."""
+
+    def _make_self_signed_cert(key_id):
+        key_uri = replace(
+            unit_config.signing_keys[key_id].pkcs11_uri, type=Pkcs11ObjectType.PRIVATE
+        )
+        csr = tmp_path / f"{key_id}-self-signed.csr"
+        cert = tmp_path / f"{key_id}-self-signed.pem"
+        OpenSSL.generate_csr(key_uri, Subject(common_name=key_id), csr)
+        OpenSSL.sign_csr(csr, cert, 1, key_uri, None, BasicConstraints(), ())
+        return cert
+
+    return _make_self_signed_cert
 
 
 @pytest.fixture
