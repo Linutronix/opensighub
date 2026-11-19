@@ -31,7 +31,10 @@ from opensighub.config import (
 )
 from opensighub.publicobjects import PublicObjectCache
 from opensighub.tools import OpenSSL
-from opensighub.util import OpensighubError, raise_if_tool_missing
+from opensighub.util import (
+    OpensighubError,
+    raise_if_tool_missing,
+)
 
 logger = logging.getLogger("opensighub")
 
@@ -112,6 +115,7 @@ class UefiSign:
         key_uri = self.config.key.pkcs11_uri
         key_uri, cert_uri = key_uri.to_private_cert_pair()
         certificate_file = self.public_objects[cert_uri]
+        intermediates = [k.pkcs11_uri for k in self.config.key.intermediates()]
         cmd = ["sbsign"]
         if detached:
             cmd.append("--detached")
@@ -123,6 +127,11 @@ class UefiSign:
                 str(key_uri),
                 "--cert",
                 str(certificate_file),
+                *(
+                    ["--addcert", str(self.public_objects.certificate_bundle(intermediates))]
+                    if intermediates
+                    else []
+                ),
                 "--output",
                 str(signed_artifact),
                 str(artifact),
@@ -165,6 +174,17 @@ class SwuSign:
         key_uri = self.config.key.pkcs11_uri
         key_uri, cert_uri = key_uri.to_private_cert_pair()
         certificate_file = self.public_objects[cert_uri]
+        intermediates = [k.pkcs11_uri for k in self.config.key.intermediates()]
+        sign_spec = [
+            "CMS",
+            str(key_uri),
+            str(certificate_file),
+            *(
+                ["", str(self.public_objects.certificate_bundle(intermediates))]
+                if intermediates
+                else []
+            ),
+        ]
         cmd = [
             "swugenerator",
             "-g",
@@ -172,7 +192,7 @@ class SwuSign:
             "-f",
             "engine",
             "-k",
-            "CMS," + str(key_uri) + "," + str(certificate_file),
+            ",".join(sign_spec),
             "-o",
             str(signed_artifact.resolve()),
             "sign",
@@ -203,6 +223,18 @@ class UefiVariableSign:
 
     def validate(self) -> None:
         raise_if_tool_missing("sbvarsign")
+
+    def validate_job(self, variable_name: str) -> None:
+        key = self.config.key
+        if key.issuer is None or not key.intermediates():
+            return
+        if variable_name in ("PK", "KEK"):
+            trust = f"'{key.cfg_id}' is enrolled in PK"
+        elif variable_name in ("db", "dbx", "dbt", "dbr"):
+            trust = f"'{key.cfg_id}' is enrolled in PK or '{key.issuer.cfg_id}' is enrolled in KEK"
+        else:
+            return
+        logger.warning(f"sbvarsign cannot embed intermediate certificates. Ensure {trust}.")
 
     def sign(self, artifact: Path, signed_artifact: Path, variable_name: str):
         """Sign arbitrary data blob as UEFI authenticated variable with sbvarsign.
@@ -272,6 +304,12 @@ class LinuxModuleSign:
 
     def validate(self) -> None:
         raise_if_tool_missing("sign-file")
+        key = self.config.key
+        if key.issuer is not None and key.intermediates():
+            logger.warning(
+                f"sign-file cannot embed intermediate certificates. The kernel must trust "
+                f"'{key.cfg_id}' directly."
+            )
 
     def sign(self, artifact: Path, signed_artifact: Path, detached: bool = True):
         """Sign a Linux Kernel module (*.ko) with sign-file.
@@ -742,6 +780,9 @@ class UefiVariableSignJob(SignJob):
     variable_name: str
     artifact: Path
     signed_artifact: Path
+
+    def validate(self, registry: SignerRegistry) -> None:
+        registry.get_instance(self.signer_type).validate_job(self.variable_name)
 
     def sign(self, registry: SignerRegistry) -> None:
         registry.get_instance(self.signer_type).sign(
