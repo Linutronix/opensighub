@@ -14,6 +14,7 @@ from helpers import wait_for
 from opensighub.cli import (
     AssignCmd,
     DebSignCmd,
+    DelKeyCmd,
     EfiBinarySignCmd,
     GenKeyCmd,
     ListProfilesCmd,
@@ -281,6 +282,13 @@ def test_cli_genkey_basic_constraints():
 def test_cli_use_for_invalid(use_for):
     with pytest.raises(SystemExit):
         parse_args(["setup", "genkey", "--use-for", use_for])
+
+
+def test_cli_delkey():
+    run_config = parse_args(["-y", "setup", "delkey", "k1"])
+    assert isinstance(run_config, DelKeyCmd)
+    assert run_config.key_id == "k1"
+    assert run_config.assume_yes
 
 
 def test_cli_assign():

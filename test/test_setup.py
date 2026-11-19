@@ -603,3 +603,38 @@ def test_setup_exportcert_chain(softhsm, unit_config, tmp_path, sample_pin_file,
     root_pem = capsys.readouterr().out
     assert root_pem.count("BEGIN CERTIFICATE") == 1
     assert pem.endswith(root_pem)
+
+
+@pytest.mark.integration
+def test_setup_delkey_refuses_issuer_unless_confirmed(
+    softhsm, unit_config, tmp_path, sample_pin_file
+):
+    unit_config._source = tmp_path / "config.yaml"
+    _setup_genkey_ec(
+        unit_config, "test-root", sample_pin_file, basic_constraints=BasicConstraints(ca=True)
+    )
+    _setup_genkey_ec(unit_config, "test-leaf", sample_pin_file, issuer="test-root")
+    with pytest.raises(
+        OpensighubError,
+        match="Key 'test-root' is the issuer of test-leaf. Pass -y/--yes to delete it.",
+    ):
+        setup_delkey(unit_config, "test-root")
+    setup_delkey(unit_config, "test-root", assume_yes=True)
+    assert unit_config.signing_keys["test-leaf"].issuer is None
+
+
+@pytest.mark.integration
+def test_setup_importcert_requires_issuer(
+    softhsm, unit_config, tmp_path, self_signed_cert, sample_pin_file
+):
+    unit_config._source = tmp_path / "config.yaml"
+    _setup_genkey_ec(
+        unit_config, "test-root", sample_pin_file, basic_constraints=BasicConstraints(ca=True)
+    )
+    _setup_genkey_ec(unit_config, "test-leaf", sample_pin_file, issuer="test-root")
+    with pytest.raises(
+        OpensighubError, match="Certificate of 'test-leaf' was not issued by its issuer 'test-root'"
+    ):
+        setup_importcert(
+            unit_config, self_signed_cert("test-leaf"), key_id="test-leaf", force_overwrite=True
+        )
