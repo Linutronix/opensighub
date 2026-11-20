@@ -139,7 +139,6 @@ def test_uefi_variable_sign_cli(
                 ),
             ],
             parallel=5,
-            force_overwrite=False,
         )
     )
     assert signed_artifact.is_file()
