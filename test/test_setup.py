@@ -5,6 +5,7 @@
 import subprocess
 
 import pytest
+import yaml
 
 from opensighub.config import QualifiedSignerPath, SigningKey
 from opensighub.setup import (
@@ -14,9 +15,11 @@ from opensighub.setup import (
     Subject,
     generate_csr,
     get_key_info,
+    setup_assign,
     setup_delkey,
     setup_genkey,
     setup_importcert,
+    setup_unassign,
 )
 from opensighub.tools import OpenSSL, P11Kit
 from opensighub.util import OpensighubError, Pkcs11ObjectType, Pkcs11Uri
@@ -354,22 +357,71 @@ def test_setup_get_key_info_status_multiple_keys_preserves_order(
     assert uefi_row[1] == "available"
 
 
-def test_setup_new_profile_needs_confirmation(tmp_path, unit_config, monkeypatch):
-    monkeypatch.setattr(P11Kit, "generate_keypair", None)
+def test_setup_assign_unknown_key_raises(tmp_path, unit_config):
     unit_config._source = tmp_path / "config.yaml"
+    with pytest.raises(OpensighubError, match="No signing key 'nope'"):
+        setup_assign(unit_config, "nope", [QualifiedSignerPath.parse("uefi")])
+
+
+def test_setup_assign_needs_confirmation(tmp_path, unit_config):
+    unit_config._source = tmp_path / "config.yaml"
+    product1_uefi = [QualifiedSignerPath.parse("product1/uefi")]
+    uefi = [QualifiedSignerPath.parse("uefi")]
+    setup_assign(unit_config, "acme-2025-uefi", uefi)
     with pytest.raises(
         OpensighubError,
         match="Profile 'product1' does not exist. Pass -y/--yes to create it automatically.",
+    ):
+        setup_assign(unit_config, "acme-2025-swu", product1_uefi)
+    with pytest.raises(
+        OpensighubError,
+        match="Signer 'uefi' already uses key 'acme-2025-uefi'. Pass -y/--yes to replace it.",
+    ):
+        setup_assign(unit_config, "acme-2025-swu", uefi)
+    setup_assign(unit_config, "acme-2025-swu", product1_uefi + uefi, assume_yes=True)
+    saved = yaml.safe_load(unit_config._source.read_text())
+    assert saved["profiles"] == {"product1": {"uefi": {"key": "acme-2025-swu"}}}
+    assert saved["uefi"]["key"] == "acme-2025-swu"
+    assert "myvar" in saved["uefi"]["variables"]
+
+
+def test_setup_unassign(tmp_path, unit_config, caplog):
+    unit_config._source = tmp_path / "config.yaml"
+    unit_config.add_profile("product1")
+    signers = ["uefi", "hab4:img_key", "product1/uefi"]
+    with caplog.at_level("INFO", logger="opensighub"):
+        setup_unassign(unit_config, [QualifiedSignerPath.parse(s) for s in signers])
+    assert "Signer 'product1/uefi' has no key assigned" in caplog.text
+    saved = yaml.safe_load(unit_config._source.read_text())
+    assert "key" not in saved["uefi"]
+    assert "myvar" in saved["uefi"]["variables"]
+    assert "img_key" not in saved["hab4"]
+    assert saved["hab4"]["csf_key"] == "acme-2025-hab4-csf"
+    assert "acme-2025-uefi" in saved["signing-keys"]
+    with pytest.raises(
+        OpensighubError, match=f"Profile 'nope' not defined in {unit_config._source}"
+    ):
+        setup_unassign(unit_config, [QualifiedSignerPath.parse("nope/uefi")])
+
+
+def test_setup_genkey_refuses_assign_before_creating_key(tmp_path, monkeypatch, unit_config):
+    unit_config._source = tmp_path / "config.yaml"
+    monkeypatch.setattr(P11Kit, "resolve_token", lambda uri: Pkcs11Uri(token="t", serial="1"))
+    monkeypatch.setattr(P11Kit, "resolve", lambda uri, login=False: {})
+    monkeypatch.setattr(P11Kit, "generate_keypair", None)
+    with pytest.raises(
+        OpensighubError,
+        match="Signer 'swu' already uses key 'acme-2025-swu'. Pass -y/--yes to replace it.",
     ):
         setup_genkey(
             unit_config,
             "k",
             KeyProperties(),
-            token="SoftHSM",
-            pin_source="/dev/null",
-            use_for=[QualifiedSignerPath.parse("product1/uefi")],
+            token="t",
+            pin_source="/pin",
+            use_for=[QualifiedSignerPath.parse("swu")],
         )
-    assert "product1" not in unit_config.profiles
+    assert "k" not in unit_config.signing_keys
 
 
 @pytest.mark.integration
