@@ -34,6 +34,7 @@ key for both swupdate and UEFI signing:
 ```
 opensighub setup genkey --key-id myos1 --type rsa --use-for swu,uefi
 Key 'myos1' with self-signed certificate created on token 'opensighub-local'.
+Key 'myos1' assigned to swu, uefi.
 Configuration /home/user/.config/opensighub/config.yaml updated.
 ```
 
