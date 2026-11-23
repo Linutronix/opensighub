@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -28,6 +29,15 @@ from opensighub.util import OpensighubError, raise_if_tool_missing
 logger = logging.getLogger("opensighub")
 
 
+class FilesJsonType(StrEnum):
+    EFI = "efi"
+    HAB4 = "hab4"
+    LINUX_MODULE = "linux-module"
+    OPTEE_TA_CORE = "optee-ta-core"
+    RPI_BOOT = "rpi-boot"
+    RPI_EEPROM = "rpi-eeprom"
+
+
 @dataclass
 class DebianSigningJob:
     archive_id: str
@@ -39,10 +49,25 @@ class DebianSigningJob:
 
 @dataclass
 class FileEntry:
-    sig_type: str
+    sig_type: FilesJsonType
     file: Path
     version: int | None = None
     keynum: int | None = None
+
+    @classmethod
+    def from_dict(cls, data):
+        try:
+            sig_type = FilesJsonType(data["sig_type"])
+        except ValueError:
+            raise OpensighubError(
+                f"files.json: unknown signature type {data['sig_type']}"
+            ) from None
+        return cls(
+            sig_type=sig_type,
+            file=Path(data["file"]),
+            version=int(data["version"]) if "version" in data else None,
+            keynum=int(data["keynum"]) if "keynum" in data else None,
+        )
 
 
 @dataclass
@@ -55,15 +80,7 @@ class Package:
     def from_dict(cls, data):
         return cls(
             trusted_certs=list(data.get("trusted_certs")),
-            files=[
-                FileEntry(
-                    sig_type=f["sig_type"],
-                    file=Path(f["file"]),
-                    version=int(f["version"]) if "version" in f else None,
-                    keynum=int(f["keynum"]) if "keynum" in f else None,
-                )
-                for f in data.get("files")
-            ],
+            files=[FileEntry.from_dict(f) for f in data.get("files")],
             version=data.get("version"),
         )
 
@@ -345,27 +362,24 @@ class DebianSigningProcessor:
             / rel_file.with_suffix(rel_file.suffix + ".sig")
         )
         detached_sig_path.parent.mkdir(parents=True, exist_ok=True)
-        if file.sig_type == "efi" and self.config.uefi:
-            return UefiSignJob(unsigned_file, detached_sig_path)
-        elif file.sig_type == "hab4" and self.config.hab4:
-            return Hab4SignJob(unsigned_file, detached_sig_path, pkg_dir)
-        elif file.sig_type == "linux-module" and self.config.kernel_modules:
-            return LinuxModuleSignJob(unsigned_file, detached_sig_path)
-        elif (file.sig_type == "optee-ta-core") and self.config.optee_ta:
-            return OpteeTaSignJob(unsigned_file, detached_sig_path, file.sig_type, file.version)
-        elif (file.sig_type == "rpi-boot") and self.config.rpi:
-            return RpiSignJob(unsigned_file, detached_sig_path)
-        elif (file.sig_type == "rpi-eeprom") and self.config.rpi:
-            return RpiEepromSignJob(
-                artifact=unsigned_file,
-                signed_artifact=detached_sig_path,
-                version=file.version,
-                keynum=file.keynum,
-            )
-
-        raise ValueError(
-            f"files.json lists signature type {file.sig_type}, but no such signer is configured"
-        )
+        match file.sig_type:
+            case FilesJsonType.EFI:
+                return UefiSignJob(unsigned_file, detached_sig_path)
+            case FilesJsonType.HAB4:
+                return Hab4SignJob(unsigned_file, detached_sig_path, pkg_dir)
+            case FilesJsonType.LINUX_MODULE:
+                return LinuxModuleSignJob(unsigned_file, detached_sig_path)
+            case FilesJsonType.OPTEE_TA_CORE:
+                return OpteeTaSignJob(unsigned_file, detached_sig_path, file.sig_type, file.version)
+            case FilesJsonType.RPI_BOOT:
+                return RpiSignJob(unsigned_file, detached_sig_path)
+            case FilesJsonType.RPI_EEPROM:
+                return RpiEepromSignJob(
+                    artifact=unsigned_file,
+                    signed_artifact=detached_sig_path,
+                    version=file.version,
+                    keynum=file.keynum,
+                )
 
     def cleanup(self):
         self.repo.tmp_dir.cleanup()

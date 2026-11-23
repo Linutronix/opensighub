@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from opensighub.config import RawSigningCfg
+from opensighub.config import RawSigningCfg, SigningKey
 from opensighub.util import (
     KeyProperties,
     KeyStatus,
@@ -126,7 +126,9 @@ class OpenSSL:
         return hashlib.sha256(cls._decode_pem(result.stdout)).hexdigest()
 
     @classmethod
-    def sign_digest(cls, config: RawSigningCfg, digest: Path, signed_digest: Path) -> None:
+    def sign_digest(
+        cls, config: RawSigningCfg[SigningKey], digest: Path, signed_digest: Path
+    ) -> None:
         assert config.key.pkcs11_uri is not None
         key_uri = Pkcs11Uri.try_parse(config.key.pkcs11_uri)
         cls._run(
@@ -162,7 +164,7 @@ class OpenSSL:
         return "/" + "/".join(f"{name}={value}" for name, value in escaped)
 
     @staticmethod
-    def _encode_pkeyopts(config: RawSigningCfg) -> list[str]:
+    def _encode_pkeyopts(config: RawSigningCfg[SigningKey]) -> list[str]:
         assert config.alg_hash is not None
         args = [
             "-pkeyopt",
