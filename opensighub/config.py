@@ -5,6 +5,7 @@
 import hashlib
 import logging
 import re
+from collections.abc import Iterator
 from dataclasses import InitVar, dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
@@ -54,6 +55,7 @@ class SigningKey:
     """
 
     pkcs11_uri: str | None = None
+    issuer: "SigningKey | None" = None
     cfg_id_init: InitVar[str] = ""
     _id: str = field(default="", compare=False, repr=False, init=False)
 
@@ -61,15 +63,44 @@ class SigningKey:
         self._id = cfg_id_init
 
     @classmethod
-    def from_dict(cls, cfg_id: str, data: dict):
-        return cls(pkcs11_uri=data["pkcs11_uri"], cfg_id_init=cfg_id)
+    def from_dict(cls, cfg_id: str, data: dict, issuer: "SigningKey | None" = None):
+        return cls(pkcs11_uri=data["pkcs11_uri"], issuer=issuer, cfg_id_init=cfg_id)
 
     def to_dict(self) -> dict:
-        return {"pkcs11_uri": self.pkcs11_uri}
+        data: dict = {"pkcs11_uri": self.pkcs11_uri}
+        if self.issuer is not None:
+            data["issuer"] = self.issuer.cfg_id
+        return data
 
     @property
     def cfg_id(self):
         return self._id
+
+    def ancestors(self) -> Iterator["SigningKey"]:
+        key = self.issuer
+        while key is not None:
+            yield key
+            key = key.issuer
+
+    def intermediates(self) -> list["SigningKey"]:
+        return [key for key in self.ancestors() if key.issuer is not None]
+
+
+def _parse_signing_keys(data: dict) -> dict[str, SigningKey]:
+    keys: dict[str, SigningKey] = {}
+
+    def build(key_id: str, chain: tuple[str, ...]) -> SigningKey:
+        if key_id in chain:
+            raise OpensighubError(f"Signing key '{key_id}' has a cyclic issuer chain")
+        if key_id not in keys:
+            issuer_id = data[key_id].get("issuer")
+            issuer = None if issuer_id is None else build(issuer_id, (*chain, key_id))
+            keys[key_id] = SigningKey.from_dict(key_id, data[key_id], issuer)
+        return keys[key_id]
+
+    for key_id in data:
+        build(key_id, ())
+    return keys
 
 
 @dataclass
@@ -538,9 +569,7 @@ class Config:
         else:
             log_level = logging.INFO
         archives = {k: Archive.from_dict(v) for k, v in (data.get("archives") or {}).items()}
-        signing_keys = {
-            sk: SigningKey.from_dict(sk, sv) for sk, sv in (data.get("signing-keys") or {}).items()
-        }
+        signing_keys = _parse_signing_keys(data.get("signing-keys") or {})
         trusted_certificates = {
             k: PublicKeyCertificate.from_dict(k, v)
             for k, v in (data.get("trusted-certificates") or {}).items()
@@ -645,8 +674,21 @@ class Config:
         self._source.write_text(data)
         self.saved_digest = hashlib.sha256(data.encode()).hexdigest()
 
-    def add_signing_key(self, key_id: str, pkcs11_uri: str) -> None:
-        self.signing_keys[key_id] = SigningKey(pkcs11_uri=pkcs11_uri, cfg_id_init=key_id)
+    def add_signing_key(self, key_id: str, pkcs11_uri: str, issuer: str | None = None) -> None:
+        if issuer is not None and issuer not in self.signing_keys:
+            raise OpensighubError(f"Unknown signing key '{issuer}'")
+        self.signing_keys[key_id] = SigningKey(
+            pkcs11_uri=pkcs11_uri,
+            issuer=self.signing_keys[issuer] if issuer is not None else None,
+            cfg_id_init=key_id,
+        )
+
+    def issued_by(self, key_id: str) -> list[str]:
+        return [
+            subject
+            for subject, key in self.signing_keys.items()
+            if key.issuer is not None and key.issuer.cfg_id == key_id
+        ]
 
     def set_key_for_signer(self, signer: QualifiedSignerPath, key_id: str) -> None:
         if key_id not in self.signing_keys:
@@ -657,6 +699,8 @@ class Config:
     def remove_signing_key(self, key_id: str) -> None:
         if key_id not in self.signing_keys:
             raise OpensighubError(f"Unknown signing key '{key_id}'")
+        if issued := self.issued_by(key_id):
+            raise OpensighubError(f"Signing key '{key_id}' required by {', '.join(issued)}")
         for profile in (self.default_profile, *self.profiles.values()):
             profile.remove_signing_key(key_id)
         del self.signing_keys[key_id]
