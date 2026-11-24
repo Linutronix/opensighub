@@ -483,3 +483,38 @@ def test_unassign_signer(profiles_config_dict):
     assert cfg.profiles["product1"].swu.key.cfg_id == "product1-key"
     assert cfg.profiles["empty"] == SignerProfile()
     assert cfg.uefi.key.cfg_id == "default-key"
+
+
+def _hierarchy(**issuers):
+    return {
+        "signing-keys": {
+            kid: {"pkcs11_uri": f"pkcs11:token=t;object={kid}"}
+            | ({"issuer": issuer} if issuer else {})
+            for kid, issuer in issuers.items()
+        }
+    }
+
+
+def test_config_resolves_issuer_chain():
+    cfg = Config.from_dict(_hierarchy(root=None, int="root", leaf="int"))
+    leaf = cfg.signing_keys["leaf"]
+    assert [k.cfg_id for k in leaf.ancestors()] == ["int", "root"]
+    assert [k.cfg_id for k in leaf.intermediates()] == ["int"]
+    assert cfg.issued_by("root") == ["int"]
+    assert Config.from_dict(cfg.to_dict()) == cfg
+
+
+def test_config_unknown_issuer_raises():
+    with pytest.raises(OpensighubError, match="Config entry 'nope' missing or unknown"):
+        Config.from_dict(_hierarchy(leaf="nope"))
+
+
+def test_config_issuer_cycle_raises():
+    with pytest.raises(OpensighubError, match="Signing key 'a' has a cyclic issuer chain"):
+        Config.from_dict(_hierarchy(a="b", b="a"))
+
+
+def test_remove_signing_key_with_issued_keys_raises():
+    cfg = Config.from_dict(_hierarchy(root=None, leaf="root"))
+    with pytest.raises(OpensighubError, match="Signing key 'root' required by leaf"):
+        cfg.remove_signing_key("root")
