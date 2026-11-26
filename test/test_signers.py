@@ -23,7 +23,7 @@ from opensighub.signers import (
     UefiVariableSign,
     UefiVariableSignJob,
 )
-from opensighub.util import OpensighubError, Pkcs11Uri
+from opensighub.util import OpensighubError
 
 
 @pytest.mark.integration
@@ -37,7 +37,7 @@ def test_uefi_sign(softhsm_shared, integration_config, sample_efi_file, tmp_path
             [
                 "sbverify",
                 "--cert",
-                cc.certificate(Pkcs11Uri.try_parse(integration_config.uefi.key.pkcs11_uri)),
+                cc.certificate(integration_config.uefi.key.pkcs11_uri),
                 "--detached",
                 signature_dest,
                 sample_efi_file,
@@ -76,9 +76,7 @@ def test_kernel_module_sign(
                 "-content",
                 sample_ko_file,
                 "-certfile",
-                cc.certificate(
-                    Pkcs11Uri.try_parse(integration_config.kernel_modules.key.pkcs11_uri)
-                ),
+                cc.certificate(integration_config.kernel_modules.key.pkcs11_uri),
                 "-nointern",
                 "-noverify",
             ]
@@ -161,7 +159,7 @@ def test_optee_ta_sign(softhsm_shared, integration_config, sample_ta_file, sign_
         out_ta = tmp_path / "test.ta"
         ta_uuid = sample_ta_file.name.split(".")[0]
 
-        key_uri = Pkcs11Uri.try_parse(optee_ta_signer.config.key.pkcs11_uri)
+        key_uri = optee_ta_signer.config.key.pkcs11_uri
         pubkey_path = optee_ta_signer.public_objects.public_key(key_uri)
 
         cmd = [
@@ -195,7 +193,7 @@ def test_rpi_boot_sign(
         rpi_signer.sign(sample_rpi_boot_file, signature_dest)
         assert signature_dest.is_file()
 
-        key_uri = Pkcs11Uri.try_parse(integration_config.rpi.key.pkcs11_uri)
+        key_uri = integration_config.rpi.key.pkcs11_uri
         key_uri, pubkey_uri = key_uri.to_private_pubkey()
 
         # Verify signature with rpi-eeprom-digest tool
@@ -224,7 +222,7 @@ def test_rpi_eeprom_sign(
         rpi_eeprom_signer.sign(sample_rpi_eeprom_file, signature_dest, version, keynum)
         assert signature_dest.is_file()
 
-        key_uri = Pkcs11Uri.try_parse(integration_config.rpi.key.pkcs11_uri)
+        key_uri = integration_config.rpi.key.pkcs11_uri
         key_uri, pubkey_uri = key_uri.to_private_pubkey()
 
         signed_dest = tmp_path / "pieeprom.bin.signed"

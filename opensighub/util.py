@@ -84,7 +84,7 @@ class Pkcs11AttrCodec(Enum):
         return field(default=None, metadata={"codec": self})
 
 
-@dataclass
+@dataclass(frozen=True)
 class Pkcs11UriAttrs:
     """Attributes of a PKCS#11 URI path or query, joined by separator."""
 
@@ -128,7 +128,7 @@ class Pkcs11UriAttrs:
         ]
 
 
-@dataclass
+@dataclass(frozen=True)
 class Pkcs11UriQattr(Pkcs11UriAttrs):
     separator = "&"
     unencoded_chars = Pkcs11UriAttrs.unreserved_chars + ":[]@!$'()*+,=/?|"
@@ -140,7 +140,7 @@ class Pkcs11UriQattr(Pkcs11UriAttrs):
     module_path: str | None = Pkcs11AttrCodec.TEXT.attr()
 
 
-@dataclass
+@dataclass(frozen=True)
 class Pkcs11Uri(Pkcs11UriAttrs):
     """PKCS#11 URI with attribute values in their decoded Python representation.
 
@@ -241,7 +241,6 @@ class KeyProperties:
 
 
 class KeyStatus(StrEnum):
-    INVALID = "invalid"
     OFFLINE = "offline"
     AVAILABLE = "available"
     LOGIN_REQUIRED = "loginrequired"

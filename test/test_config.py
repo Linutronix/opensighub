@@ -23,7 +23,7 @@ from opensighub.config import (
     UefiSigningCfg,
     UefiVariableCfg,
 )
-from opensighub.util import OpensighubError
+from opensighub.util import OpensighubError, Pkcs11ObjectType, Pkcs11Uri, Pkcs11UriQattr
 
 
 def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
@@ -48,44 +48,84 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
         log_level=10,
         signing_keys={
             "acme-2025-uefi": SigningKey(
-                pkcs11_uri=f"pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+                pkcs11_uri=Pkcs11Uri(
+                    token="SoftHSM",
+                    object="habIMG11",
+                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                )
             ),
             "acme-2025-kernelmodules": SigningKey(
-                pkcs11_uri=f"pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+                pkcs11_uri=Pkcs11Uri(
+                    token="SoftHSM",
+                    object="habIMG11",
+                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                )
             ),
             "acme-2025-hab4-img": SigningKey(
-                pkcs11_uri=f"pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+                pkcs11_uri=Pkcs11Uri(
+                    token="SoftHSM",
+                    object="habIMG11",
+                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                )
             ),
             "acme-2025-hab4-csf": SigningKey(
-                pkcs11_uri=f"pkcs11:token=SoftHSM;object=habCSF11?pin-source={sample_pin_file}"
+                pkcs11_uri=Pkcs11Uri(
+                    token="SoftHSM",
+                    object="habCSF11",
+                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                )
             ),
             "acme-2025-ta-root": SigningKey(
-                pkcs11_uri=f"pkcs11:token=SoftHSM;object=ta-root-key?pin-source={sample_pin_file}"
+                pkcs11_uri=Pkcs11Uri(
+                    token="SoftHSM",
+                    object="ta-root-key",
+                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                )
             ),
             "acme-2025-rpi-boot": SigningKey(
-                pkcs11_uri=f"pkcs11:token=SoftHSM;object=rpi-boot-key?pin-source={sample_pin_file}"
+                pkcs11_uri=Pkcs11Uri(
+                    token="SoftHSM",
+                    object="rpi-boot-key",
+                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                )
             ),
             "acme-2025-swu": SigningKey(
-                pkcs11_uri=f"pkcs11:token=SoftHSM;object=SWU?pin-source={sample_pin_file}"
+                pkcs11_uri=Pkcs11Uri(
+                    token="SoftHSM",
+                    object="SWU",
+                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                )
             ),
         },
         trusted_certificates={
             "acme-2025-hab4-srk1": PublicKeyCertificate(
-                pkcs11_uri="pkcs11:token=SoftHSM;object=habSRK1CA;type=cert"
+                pkcs11_uri=Pkcs11Uri(
+                    token="SoftHSM", object="habSRK1CA", type=Pkcs11ObjectType.CERT
+                )
             ),
             "acme-2025-hab4-srk2": PublicKeyCertificate(
-                pkcs11_uri="pkcs11:token=SoftHSM;object=habSRK2CA;type=cert"
+                pkcs11_uri=Pkcs11Uri(
+                    token="SoftHSM", object="habSRK2CA", type=Pkcs11ObjectType.CERT
+                )
             ),
         },
         default_profile=SignerProfile(
             uefi=UefiSigningCfg(
                 key=SigningKey(
-                    pkcs11_uri=f"pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+                    pkcs11_uri=Pkcs11Uri(
+                        token="SoftHSM",
+                        object="habIMG11",
+                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    )
                 ),
                 variables={
                     "myvar": UefiVariableCfg(
                         key=SigningKey(
-                            pkcs11_uri=f"pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+                            pkcs11_uri=Pkcs11Uri(
+                                token="SoftHSM",
+                                object="habIMG11",
+                                qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                            )
                         ),
                         attributes=["BOOTSERVICE_ACCESS", "NON_VOLATILE"],
                         guid="5feb76ef-8320-47b1-ba80-1e23b8a25286",
@@ -94,29 +134,49 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
             ),
             kernel_modules=LinuxModuleSigningCfg(
                 key=SigningKey(
-                    pkcs11_uri=f"pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+                    pkcs11_uri=Pkcs11Uri(
+                        token="SoftHSM",
+                        object="habIMG11",
+                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    )
                 ),
             ),
             hab4=Hab4SigningCfg(
                 img_key=SigningKey(
-                    pkcs11_uri=f"pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+                    pkcs11_uri=Pkcs11Uri(
+                        token="SoftHSM",
+                        object="habIMG11",
+                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    )
                 ),
                 csf_key=SigningKey(
-                    pkcs11_uri=f"pkcs11:token=SoftHSM;object=habCSF11?pin-source={sample_pin_file}"
+                    pkcs11_uri=Pkcs11Uri(
+                        token="SoftHSM",
+                        object="habCSF11",
+                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    )
                 ),
                 srk_certificates=[
                     PublicKeyCertificate(
-                        pkcs11_uri="pkcs11:token=SoftHSM;object=habSRK1CA;type=cert"
+                        pkcs11_uri=Pkcs11Uri(
+                            token="SoftHSM", object="habSRK1CA", type=Pkcs11ObjectType.CERT
+                        )
                     ),
                     PublicKeyCertificate(
-                        pkcs11_uri="pkcs11:token=SoftHSM;object=habSRK2CA;type=cert"
+                        pkcs11_uri=Pkcs11Uri(
+                            token="SoftHSM", object="habSRK2CA", type=Pkcs11ObjectType.CERT
+                        )
                     ),
                 ],
                 srk_index=1,
             ),
             optee_ta=RawSigningCfg(
                 key=SigningKey(
-                    pkcs11_uri=f"pkcs11:token=SoftHSM;object=ta-root-key?pin-source={sample_pin_file}"
+                    pkcs11_uri=Pkcs11Uri(
+                        token="SoftHSM",
+                        object="ta-root-key",
+                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    )
                 ),
                 alg_hash="sha256",
                 padding="pss",
@@ -124,7 +184,11 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
             ),
             rpi=RawSigningCfg(
                 key=SigningKey(
-                    pkcs11_uri=f"pkcs11:token=SoftHSM;object=rpi-boot-key?pin-source={sample_pin_file}"
+                    pkcs11_uri=Pkcs11Uri(
+                        token="SoftHSM",
+                        object="rpi-boot-key",
+                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    )
                 ),
                 alg_hash="sha256",
                 padding="pkcs1",
@@ -132,7 +196,11 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
             ),
             swu=SwuSigningCfg(
                 key=SigningKey(
-                    pkcs11_uri=f"pkcs11:token=SoftHSM;object=SWU?pin-source={sample_pin_file}"
+                    pkcs11_uri=Pkcs11Uri(
+                        token="SoftHSM",
+                        object="SWU",
+                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    )
                 )
             ),
         ),
@@ -176,14 +244,14 @@ def test_deb_archive_entry_trusted_true():
 
 
 def test_register_signing_key(unit_config):
-    unit_config.add_signing_key("new-key", "pkcs11:token=SoftHSM;object=new-key")
+    unit_config.add_signing_key("new-key", Pkcs11Uri(token="SoftHSM", object="new-key"))
     assert unit_config.signing_keys["new-key"] == SigningKey(
-        pkcs11_uri="pkcs11:token=SoftHSM;object=new-key"
+        pkcs11_uri=Pkcs11Uri(token="SoftHSM", object="new-key")
     )
 
 
 def test_register_key_for_signer_uefi_keeps_variables(unit_config):
-    unit_config.add_signing_key("new-key", "pkcs11:token=SoftHSM;object=new-key")
+    unit_config.add_signing_key("new-key", Pkcs11Uri(token="SoftHSM", object="new-key"))
     unit_config.set_key_for_signer(QualifiedSignerPath(SignerPath.UEFI), "new-key")
     assert unit_config.uefi.key == unit_config.signing_keys["new-key"]
     assert "myvar" in unit_config.uefi.variables
@@ -194,7 +262,9 @@ def test_register_key_for_signer_hab4_creates_section():
         archives={},
         archive_keyring=None,
         log_level=10,
-        signing_keys={"new-key": SigningKey(pkcs11_uri="pkcs11:token=SoftHSM;object=new-key")},
+        signing_keys={
+            "new-key": SigningKey(pkcs11_uri=Pkcs11Uri(token="SoftHSM", object="new-key"))
+        },
         trusted_certificates={},
     )
     config.set_key_for_signer(QualifiedSignerPath(SignerPath.HAB4_IMG_KEY), "new-key")
@@ -230,8 +300,8 @@ def test_remove_signing_key_keeps_sections(unit_config):
 
 
 def test_remove_signing_key_clears_only_uefi_variable_key():
-    key = SigningKey(pkcs11_uri="pkcs11:token=SoftHSM;object=main", cfg_id_init="main-key")
-    var_key = SigningKey(pkcs11_uri="pkcs11:token=SoftHSM;object=var", cfg_id_init="var-key")
+    key = SigningKey(pkcs11_uri=Pkcs11Uri(token="SoftHSM", object="main"), cfg_id_init="main-key")
+    var_key = SigningKey(pkcs11_uri=Pkcs11Uri(token="SoftHSM", object="var"), cfg_id_init="var-key")
     config = Config(
         archives={},
         archive_keyring=None,
@@ -279,7 +349,10 @@ def test_config_to_dict_omits_none_sections():
 
 def test_hab4_to_dict_partial_img_key_only():
     hab4 = Hab4SigningCfg(
-        img_key=SigningKey(pkcs11_uri="pkcs11:token=SoftHSM;object=img", cfg_id_init="my-img-key"),
+        img_key=SigningKey(
+            pkcs11_uri=Pkcs11Uri(token="SoftHSM", object="img"),
+            cfg_id_init="my-img-key",
+        ),
         csf_key=None,
     )
     assert hab4.to_dict() == {"img_key": "my-img-key"}
@@ -288,13 +361,16 @@ def test_hab4_to_dict_partial_img_key_only():
 def test_hab4_to_dict_partial_csf_key_only():
     hab4 = Hab4SigningCfg(
         img_key=None,
-        csf_key=SigningKey(pkcs11_uri="pkcs11:token=SoftHSM;object=csf", cfg_id_init="my-csf-key"),
+        csf_key=SigningKey(
+            pkcs11_uri=Pkcs11Uri(token="SoftHSM", object="csf"),
+            cfg_id_init="my-csf-key",
+        ),
     )
     assert hab4.to_dict() == {"csf_key": "my-csf-key"}
 
 
 def test_uefi_to_dict_with_variables():
-    key = SigningKey(pkcs11_uri="pkcs11:token=SoftHSM;object=habIMG11", cfg_id_init="my-key")
+    key = SigningKey(pkcs11_uri=Pkcs11Uri(token="SoftHSM", object="habIMG11"), cfg_id_init="my-key")
     uefi = UefiSigningCfg(
         key=key,
         variables={"myvar": UefiVariableCfg(key=key, attributes=["A", "B"], guid="1234")},
@@ -306,13 +382,13 @@ def test_uefi_to_dict_with_variables():
 
 
 def test_raw_signing_cfg_to_dict_pkcs1_omits_saltlen():
-    key = SigningKey(pkcs11_uri="pkcs11:token=SoftHSM;object=root", cfg_id_init="my-key")
+    key = SigningKey(pkcs11_uri=Pkcs11Uri(token="SoftHSM", object="root"), cfg_id_init="my-key")
     cfg = RawSigningCfg(key=key, alg_hash="sha256", padding="pkcs1", salt_len=None)
     assert cfg.to_dict() == {"key": "my-key", "padding": "pkcs1", "hash": "sha256"}
 
 
 def test_raw_signing_cfg_to_dict_pss_includes_saltlen():
-    key = SigningKey(pkcs11_uri="pkcs11:token=SoftHSM;object=root", cfg_id_init="my-key")
+    key = SigningKey(pkcs11_uri=Pkcs11Uri(token="SoftHSM", object="root"), cfg_id_init="my-key")
     cfg = RawSigningCfg(key=key, alg_hash="sha256", padding="pss", salt_len="digest")
     assert cfg.to_dict() == {
         "key": "my-key",
@@ -328,7 +404,7 @@ def test_debarchiveentry_to_dict_omits_defaults():
 
 
 def test_signing_key_to_dict_excludes_ref():
-    key = SigningKey(pkcs11_uri="pkcs11:token=SoftHSM;object=x", cfg_id_init="foo")
+    key = SigningKey(pkcs11_uri=Pkcs11Uri(token="SoftHSM", object="x"), cfg_id_init="foo")
     assert key.to_dict() == {"pkcs11_uri": "pkcs11:token=SoftHSM;object=x"}
 
 
@@ -459,7 +535,7 @@ def test_config_signer_sections_without_key_round_trip():
 
 
 def test_verified():
-    key = SigningKey(pkcs11_uri="pkcs11:token=t;object=k", cfg_id_init="k")
+    key = SigningKey(pkcs11_uri=Pkcs11Uri(token="t", object="k"), cfg_id_init="k")
     assert SwuSigningCfg(key=None).verified() is None
     swu = SwuSigningCfg(key=key)
     assert swu.verified() is swu
