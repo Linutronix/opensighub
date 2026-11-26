@@ -14,7 +14,7 @@ from typing import Generic, cast
 import yaml
 from typing_extensions import TypeVar
 
-from opensighub.util import OpensighubError
+from opensighub.util import OpensighubError, Pkcs11Uri
 
 logger = logging.getLogger("opensighub")
 
@@ -24,7 +24,7 @@ logger = logging.getLogger("opensighub")
 
 @dataclass
 class PublicKeyCertificate:
-    pkcs11_uri: str
+    pkcs11_uri: Pkcs11Uri
     cfg_id_init: InitVar[str] = ""
     _id: str = field(default="", compare=False, repr=False, init=False)
 
@@ -33,10 +33,10 @@ class PublicKeyCertificate:
 
     @classmethod
     def from_dict(cls, cfg_id: str, data: dict):
-        return cls(pkcs11_uri=data["pkcs11_uri"], cfg_id_init=cfg_id)
+        return cls(pkcs11_uri=Pkcs11Uri.try_parse(data["pkcs11_uri"]), cfg_id_init=cfg_id)
 
     def to_dict(self) -> dict:
-        return {"pkcs11_uri": self.pkcs11_uri}
+        return {"pkcs11_uri": str(self.pkcs11_uri)}
 
     @property
     def cfg_id(self):
@@ -54,7 +54,7 @@ class SigningKey:
     - pin-value=plaintextpin
     """
 
-    pkcs11_uri: str | None = None
+    pkcs11_uri: Pkcs11Uri
     issuer: "SigningKey | None" = None
     cfg_id_init: InitVar[str] = ""
     _id: str = field(default="", compare=False, repr=False, init=False)
@@ -64,10 +64,12 @@ class SigningKey:
 
     @classmethod
     def from_dict(cls, cfg_id: str, data: dict, issuer: "SigningKey | None" = None):
-        return cls(pkcs11_uri=data["pkcs11_uri"], issuer=issuer, cfg_id_init=cfg_id)
+        return cls(
+            pkcs11_uri=Pkcs11Uri.try_parse(data["pkcs11_uri"]), issuer=issuer, cfg_id_init=cfg_id
+        )
 
     def to_dict(self) -> dict:
-        data: dict = {"pkcs11_uri": self.pkcs11_uri}
+        data: dict = {"pkcs11_uri": str(self.pkcs11_uri)}
         if self.issuer is not None:
             data["issuer"] = self.issuer.cfg_id
         return data
@@ -674,7 +676,9 @@ class Config:
         self._source.write_text(data)
         self.saved_digest = hashlib.sha256(data.encode()).hexdigest()
 
-    def add_signing_key(self, key_id: str, pkcs11_uri: str, issuer: str | None = None) -> None:
+    def add_signing_key(
+        self, key_id: str, pkcs11_uri: Pkcs11Uri, issuer: str | None = None
+    ) -> None:
         if issuer is not None and issuer not in self.signing_keys:
             raise OpensighubError(f"Unknown signing key '{issuer}'")
         self.signing_keys[key_id] = SigningKey(

@@ -31,7 +31,7 @@ from opensighub.config import (
 )
 from opensighub.publicobjects import PublicObjectCache
 from opensighub.tools import OpenSSL
-from opensighub.util import OpensighubError, Pkcs11Uri, raise_if_tool_missing
+from opensighub.util import OpensighubError, raise_if_tool_missing
 
 logger = logging.getLogger("opensighub")
 
@@ -109,8 +109,7 @@ class UefiSign:
         """Sign (U)EFI PE/Coff binaries with sbsign."""
         artifact = Path(artifact).resolve()
         signed_artifact = Path(signed_artifact).resolve()
-        assert self.config.key.pkcs11_uri is not None
-        key_uri = Pkcs11Uri.try_parse(self.config.key.pkcs11_uri)
+        key_uri = self.config.key.pkcs11_uri
         key_uri, cert_uri = key_uri.to_private_cert_pair()
         certificate_file = self.public_objects[cert_uri]
         cmd = ["sbsign"]
@@ -163,8 +162,7 @@ class SwuSign:
     def sign(self, artifact: Path, signed_artifact: Path, detached: bool = True):
         """Sign swu file"""
         signed_artifact.parent.mkdir(parents=True, exist_ok=True)
-        assert self.config.key.pkcs11_uri is not None
-        key_uri = Pkcs11Uri.try_parse(self.config.key.pkcs11_uri)
+        key_uri = self.config.key.pkcs11_uri
         key_uri, cert_uri = key_uri.to_private_cert_pair()
         certificate_file = self.public_objects[cert_uri]
         cmd = [
@@ -221,8 +219,7 @@ class UefiVariableSign:
         Output of the signing process is a file consisting of attributes, authentication descriptor with signature
         and the data itself.
         """
-        assert self.config.key.pkcs11_uri is not None
-        key_uri = Pkcs11Uri.try_parse(self.config.key.pkcs11_uri)
+        key_uri = self.config.key.pkcs11_uri
         key_uri, cert_uri = key_uri.to_private_cert_pair()
         certificate_file = self.public_objects[cert_uri]
 
@@ -286,8 +283,7 @@ class LinuxModuleSign:
         For further information see
         https://docs.kernel.org/admin-guide/module-signing.html
         """
-        assert self.config.key.pkcs11_uri is not None
-        key_uri = Pkcs11Uri.try_parse(self.config.key.pkcs11_uri)
+        key_uri = self.config.key.pkcs11_uri
         key_uri, cert_uri = key_uri.to_private_cert_pair()
         certificate_file = self.public_objects[cert_uri]
         with tempfile.TemporaryDirectory() as tmp_dir_name:
@@ -445,15 +441,13 @@ class Hab4Sign:
             tmp_working_dir_path = Path(tmp_working_dir)
             srk_table = self.make_srktable(tmp_working_dir_path)
             assert self.config.srk_index is not None
-            assert self.config.csf_key.pkcs11_uri is not None
-            assert self.config.img_key.pkcs11_uri is not None
             self.csf_substitute(
                 csf_in,
                 csf_tmp_out,
                 srk_table,
                 self.config.srk_index,
-                self.config.csf_key.pkcs11_uri,
-                self.config.img_key.pkcs11_uri,
+                str(self.config.csf_key.pkcs11_uri),
+                str(self.config.img_key.pkcs11_uri),
                 auth_data_prefix,
             )
             cmd = ["cst", "-i", csf_tmp_out.name, "-o", str(csf_bin_out_path), "-b", "pkcs11"]
@@ -512,8 +506,7 @@ class OpteeTaSign(RawSign):
         """
         ta_uuid = artifact.name.removesuffix(".stripped.elf")
 
-        assert self.config.key.pkcs11_uri is not None
-        key_uri = Pkcs11Uri.try_parse(self.config.key.pkcs11_uri)
+        key_uri = self.config.key.pkcs11_uri
         pubkey_path = self.public_objects.public_key(key_uri)
 
         with tempfile.TemporaryDirectory() as tmpdir_str:

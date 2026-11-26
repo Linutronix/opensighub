@@ -31,7 +31,11 @@ class OpenSSL:
 
     @classmethod
     def generate_csr(
-        cls, key_uri: str, subject: Subject, csr_out: Path, purpose: Sequence[str] | None = None
+        cls,
+        key_uri: Pkcs11Uri,
+        subject: Subject,
+        csr_out: Path,
+        purpose: Sequence[str] | None = None,
     ) -> None:
         cls._run(
             [
@@ -44,7 +48,7 @@ class OpenSSL:
                 cls._encode_subject(subject),
                 *(["-addext", f"extendedKeyUsage={','.join(purpose)}"] if purpose else []),
                 "-key",
-                key_uri,
+                str(key_uri),
                 "-out",
                 str(csr_out),
             ],
@@ -74,16 +78,10 @@ class OpenSSL:
         )
 
     @classmethod
-    def key_status(cls, pkcs11_uri: str | None) -> KeyStatus:
-        if pkcs11_uri is None:
-            return KeyStatus.INVALID
-        try:
-            Pkcs11Uri.try_parse(pkcs11_uri)
-        except ValueError:
-            return KeyStatus.INVALID
+    def key_status(cls, pkcs11_uri: Pkcs11Uri) -> KeyStatus:
         try:
             result = subprocess.run(
-                ["openssl", "storeutl", "-provider", "pkcs11", pkcs11_uri],
+                ["openssl", "storeutl", "-provider", "pkcs11", str(pkcs11_uri)],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
@@ -129,8 +127,7 @@ class OpenSSL:
     def sign_digest(
         cls, config: RawSigningCfg[SigningKey], digest: Path, signed_digest: Path
     ) -> None:
-        assert config.key.pkcs11_uri is not None
-        key_uri = Pkcs11Uri.try_parse(config.key.pkcs11_uri)
+        key_uri = config.key.pkcs11_uri
         cls._run(
             [
                 "pkeyutl",
