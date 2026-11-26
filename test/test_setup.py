@@ -3,11 +3,12 @@
 # SPDX-License-Identifier: 0BSD
 
 import subprocess
+from dataclasses import replace
 
 import pytest
 import yaml
 
-from opensighub.config import QualifiedSignerPath, SigningKey
+from opensighub.config import QualifiedSignerPath
 from opensighub.setup import (
     ExtendedKeyUsage,
     KeyInfoColumn,
@@ -72,7 +73,10 @@ def test_setup_genkey_refuses_foreign_objects(
         assert "k" not in unit_config.signing_keys
     else:
         setup_genkey(unit_config, "k", KeyProperties(), token="t", pin_source="/pin")
-        assert unit_config.signing_keys["k"].pkcs11_uri == "pkcs11:token=t;serial=1;object=k;id=%6B"
+        assert (
+            str(unit_config.signing_keys["k"].pkcs11_uri)
+            == "pkcs11:token=t;serial=1;object=k;id=%6B"
+        )
 
 
 def test_setup_genkey_refuses_configured_key(tmp_path, monkeypatch, unit_config):
@@ -86,13 +90,6 @@ def test_setup_delkey_unknown_key_raises(tmp_path, unit_config):
     unit_config._source = tmp_path / "config.yaml"
     with pytest.raises(OpensighubError, match="No signing key"):
         setup_delkey(unit_config, "does-not-exist")
-
-
-def test_setup_delkey_key_without_pkcs11_uri_raises(tmp_path, unit_config):
-    unit_config._source = tmp_path / "config.yaml"
-    unit_config.signing_keys["broken-key"] = SigningKey(pkcs11_uri=None, cfg_id_init="broken-key")
-    with pytest.raises(OpensighubError, match="No signing key"):
-        setup_delkey(unit_config, "broken-key")
 
 
 @pytest.mark.integration
@@ -124,12 +121,6 @@ def test_setup_delkey_removes_key_from_token_and_config(
 def test_setup_importcert_unknown_key_raises(unit_config, unknown_cert):
     with pytest.raises(OpensighubError, match="not configured"):
         setup_importcert(unit_config, unknown_cert, key_id="does-not-exist")
-
-
-def test_setup_importcert_key_without_pkcs11_uri_raises(unit_config, unknown_cert):
-    unit_config.signing_keys["broken-key"] = SigningKey(pkcs11_uri=None, cfg_id_init="broken-key")
-    with pytest.raises(OpensighubError, match="not configured"):
-        setup_importcert(unit_config, unknown_cert, key_id="broken-key")
 
 
 def test_setup_importcert_missing_file_raises(tmp_path, unit_config):
@@ -169,10 +160,7 @@ def test_setup_importcert_replaces_certificate(softhsm, unit_config, tmp_path, s
             "-subj",
             "/CN=ca-issued-replacement/",
             "-key",
-            key_uri.replace(
-                "object=importcert-integration-test",
-                "object=importcert-integration-test;type=private",
-            ),
+            str(replace(key_uri, type="private")),
             "-out",
             str(new_cert),
         ]
@@ -189,9 +177,7 @@ def test_setup_importcert_replaces_certificate(softhsm, unit_config, tmp_path, s
             "-provider",
             "pkcs11",
             "-certs",
-            key_uri.replace(
-                "object=importcert-integration-test", "object=importcert-integration-test;type=cert"
-            ),
+            str(replace(key_uri, type="cert")),
         ]
     )
     subject = subprocess.check_output(
@@ -232,10 +218,7 @@ def test_setup_importcert_finds_matching_key_without_key_id(
             "-subj",
             "/CN=ca-issued-autodetect/",
             "-key",
-            key_uri.replace(
-                "object=importcert-autodetect-test",
-                "object=importcert-autodetect-test;type=private",
-            ),
+            str(replace(key_uri, type="private")),
             "-out",
             str(new_cert),
         ]
@@ -250,9 +233,7 @@ def test_setup_importcert_finds_matching_key_without_key_id(
             "-provider",
             "pkcs11",
             "-certs",
-            key_uri.replace(
-                "object=importcert-autodetect-test", "object=importcert-autodetect-test;type=cert"
-            ),
+            str(replace(key_uri, type="cert")),
         ]
     )
     subject = subprocess.check_output(
@@ -309,17 +290,6 @@ def test_setup_csr_without_purpose_omits_extended_key_usage(
         ["openssl", "req", "-in", str(tmp_path / "acme-2025-swu.csr"), "-noout", "-text"]
     ).decode()
     assert "Extended Key Usage" not in csr_text
-
-
-def test_setup_csr_key_without_pkcs11_uri_raises(unit_config, tmp_path):
-    unit_config.signing_keys["broken-key"] = SigningKey(pkcs11_uri=None, cfg_id_init="broken-key")
-    with pytest.raises(OpensighubError, match="No signing key"):
-        generate_csr(
-            unit_config,
-            "broken-key",
-            tmp_path,
-            Subject(common_name="opensighub test signer"),
-        )
 
 
 def test_setup_get_key_info_name_uri(unit_config):

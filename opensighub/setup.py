@@ -183,7 +183,7 @@ def setup_genkey(
         # This should really be checked by API object handle, but we can't as long as we shell out to p11-kit.
         if Pkcs11ObjectType.PRIVATE not in P11Kit.resolve(key_uri, login=True):
             raise OpensighubError(f"Generated key not available under '{key_uri}'")
-        config.add_signing_key(key_id, str(key_uri))
+        config.add_signing_key(key_id, key_uri)
 
         with tempfile.TemporaryDirectory() as tmp_cert_dir:
             cert_pem = Path(tmp_cert_dir) / f"{key_id}.pem"
@@ -239,9 +239,9 @@ def setup_delkey(config: Config, key_id: str) -> None:
     if config._source is None:
         raise OpensighubError("Config has no source path to save to")
     signing_key = config.signing_keys.get(key_id)
-    if signing_key is None or signing_key.pkcs11_uri is None:
+    if signing_key is None:
         raise OpensighubError(f"No signing key '{key_id}'")
-    key_uri = Pkcs11Uri.try_parse(signing_key.pkcs11_uri)
+    key_uri = signing_key.pkcs11_uri
     deleted = P11Kit.delete_key_and_cert(key_uri)
     from_token = f" from {key_uri.token}" if key_uri.token else ""
     if Pkcs11ObjectType.CERT in deleted:
@@ -267,9 +267,9 @@ def setup_importcert(
 
     if key_id is not None:
         signing_key = config.signing_keys.get(key_id)
-        if signing_key is None or signing_key.pkcs11_uri is None:
+        if signing_key is None:
             raise OpensighubError(f"Signing key '{key_id}' not configured")
-        key_uri = Pkcs11Uri.try_parse(signing_key.pkcs11_uri)
+        key_uri = signing_key.pkcs11_uri
         if OpenSSL.pubkey_hash(key_uri) != cert_hash:
             raise OpensighubError(
                 f"Certificate '{cert_path}' does not match the public key of '{key_id}'"
@@ -285,10 +285,7 @@ def setup_importcert(
                 "Use --key-id to disambiguate."
             )
         key_id = matches[0]
-        signing_key = config.signing_keys[key_id]
-        if signing_key.pkcs11_uri is None:
-            raise OpensighubError(f"No signing key '{key_id}'")
-        key_uri = Pkcs11Uri.try_parse(signing_key.pkcs11_uri)
+        key_uri = config.signing_keys[key_id].pkcs11_uri
 
     token_uri = Pkcs11Uri(token=key_uri.token, qattr=key_uri.qattr)
     cert_uri = replace(key_uri, type=Pkcs11ObjectType.CERT)
@@ -334,7 +331,7 @@ def generate_csr(
 ) -> None:
     raise_if_tool_missing("openssl")
     signing_key = config.signing_keys.get(key_id)
-    if signing_key is None or signing_key.pkcs11_uri is None:
+    if signing_key is None:
         raise OpensighubError(f"No signing key '{key_id}'")
 
     csr_path = output_dir / f"{key_id}.csr"
@@ -346,19 +343,9 @@ def generate_csr(
     logger.info(f"CSR for key '{key_id}' written to {csr_path}.")
 
 
-def _key_uri(key: SigningKey) -> str:
-    return key.pkcs11_uri or ""
-
-
 def _key_pubkey_hash(key: SigningKey) -> str:
-    if key.pkcs11_uri is None:
-        return ""
     try:
-        uri = Pkcs11Uri.try_parse(key.pkcs11_uri)
-    except ValueError:
-        return ""
-    try:
-        return OpenSSL.pubkey_hash(uri)
+        return OpenSSL.pubkey_hash(key.pkcs11_uri)
     except OpensighubError:
         return ""
 
@@ -369,7 +356,7 @@ _PARALLELIZABLE_COLUMNS: frozenset[KeyInfoColumn] = frozenset(
 
 KEY_INFO_COLUMNS: dict[str, Callable[[str, SigningKey], str]] = {
     KeyInfoColumn.KEYID: lambda key_id, _: key_id,
-    KeyInfoColumn.URI: lambda _, key: _key_uri(key),
+    KeyInfoColumn.URI: lambda _, key: str(key.pkcs11_uri),
     KeyInfoColumn.STATUS: lambda _, key: OpenSSL.key_status(key.pkcs11_uri),
     KeyInfoColumn.PUBKEY_HASH: lambda _, key: _key_pubkey_hash(key),
 }
