@@ -289,11 +289,6 @@ def generate_csr(
     signing_key = config.signing_keys.get(key_id)
     if signing_key is None or signing_key.pkcs11_uri is None:
         raise OpensighubError(f"No signing key '{key_id}'")
-    if purpose and (unknown := [p for p in purpose if p not in list(ExtendedKeyUsage)]):
-        raise OpensighubError(
-            f"Unsupported purpose(s): {', '.join(unknown)}. "
-            f"Available: {', '.join(ExtendedKeyUsage)}"
-        )
 
     csr_path = output_dir / f"{key_id}.csr"
     if csr_path.exists():
