@@ -10,6 +10,7 @@ import pytest
 
 from opensighub.tools import P11Kit
 from opensighub.util import (
+    BasicConstraints,
     KeyProperties,
     OpensighubError,
     Pkcs11Object,
@@ -263,3 +264,8 @@ def test_p11kit_import_object_sets_id(subprocess_fake_run):
 def test_x509_load_rejects_non_certificates(data):
     with pytest.raises(OpensighubError, match="'c.pem' is not a PEM or DER encoded certificate"):
         x509_load(data, "c.pem")
+
+
+def test_basic_constraints_pathlen_requires_ca():
+    with pytest.raises(OpensighubError, match="pathlen is only valid for a CA certificate"):
+        BasicConstraints(pathlen=1)

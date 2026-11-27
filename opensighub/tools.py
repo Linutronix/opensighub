@@ -4,7 +4,9 @@
 
 import hashlib
 import logging
+import os
 import re
+import secrets
 import subprocess
 from collections.abc import Sequence
 from dataclasses import replace
@@ -12,6 +14,7 @@ from pathlib import Path
 
 from opensighub.config import RawSigningCfg, SigningKey
 from opensighub.util import (
+    BasicConstraints,
     KeyProperties,
     KeyStatus,
     KeyType,
@@ -55,25 +58,47 @@ class OpenSSL:
         )
 
     @classmethod
-    def self_signed_cert(cls, key_uri: Pkcs11Uri, subject: Subject, days: int, cert_out: Path):
+    def sign_csr(
+        cls,
+        csr: Path,
+        cert_out: Path,
+        days: int,
+        signer_key_uri: Pkcs11Uri,
+        signer_cert: Path | None,
+        basic_constraints: BasicConstraints,
+        purpose: Sequence[str],
+    ) -> None:
+        """Issue a certificate for a CSR, self-signed if signer_cert is None.
+
+        The serial is 128 bit random, as CA/Browser Forum requires 64 bit entropy at least.
+        The empty -config keeps the extensions of the system openssl.cnf out.
+        """
+        extensions = cls._encode_extensions(basic_constraints, purpose, signer_cert is None)
+        signer_args = (
+            ["-key", str(signer_key_uri)]
+            if signer_cert is None
+            else ["-CA", str(signer_cert), "-CAkey", str(signer_key_uri)]
+        )
         cls._run(
             [
                 "req",
                 "-provider",
                 "pkcs11",
-                "-new",
-                "-batch",
+                "-in",
+                str(csr),
                 "-x509",
+                "-config",
+                os.devnull,
                 "-days",
                 str(days),
-                "-subj",
-                cls._encode_subject(subject),
-                "-key",
-                str(key_uri),
+                "-set_serial",
+                f"0x{secrets.token_hex(16)}",
+                *(arg for extension in extensions for arg in ("-addext", extension)),
+                *signer_args,
                 "-out",
                 str(cert_out),
             ],
-            f"Failed to generate self-signed certificate for '{key_uri}'",
+            f"Failed to issue certificate with '{signer_key_uri}'",
         )
 
     @classmethod
@@ -149,6 +174,32 @@ class OpenSSL:
         escapes = str.maketrans({"\\": r"\\", "/": r"\/"})
         escaped = [(name, value.translate(escapes)) for name, value in fields if value]
         return "/" + "/".join(f"{name}={value}" for name, value in escaped)
+
+    @staticmethod
+    def _encode_extensions(
+        basic_constraints: BasicConstraints,
+        purpose: Sequence[str],
+        self_signed: bool,
+    ) -> list[str]:
+        if basic_constraints.ca:
+            pathlen = (
+                f",pathlen:{basic_constraints.pathlen}"
+                if basic_constraints.pathlen is not None
+                else ""
+            )
+            usage = [
+                f"basicConstraints=critical,CA:TRUE{pathlen}",
+                "keyUsage=critical,keyCertSign,cRLSign",
+            ]
+        else:
+            usage = ["basicConstraints=critical,CA:FALSE", "keyUsage=critical,digitalSignature"]
+            if purpose:
+                usage.append(f"extendedKeyUsage={','.join(purpose)}")
+        return [
+            *usage,
+            "subjectKeyIdentifier=hash",
+            f"authorityKeyIdentifier={'none' if self_signed else 'keyid'}",
+        ]
 
     @staticmethod
     def _encode_pkeyopts(config: RawSigningCfg[SigningKey]) -> list[str]:

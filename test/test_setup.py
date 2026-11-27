@@ -4,16 +4,21 @@
 
 import subprocess
 from dataclasses import replace
+from datetime import UTC, datetime
 
 import pytest
 import yaml
+from cryptography import x509
+from cryptography.x509.oid import ExtendedKeyUsageOID
 
-from opensighub.config import QualifiedSignerPath
+from opensighub.config import Config, QualifiedSignerPath
 from opensighub.setup import (
     ExtendedKeyUsage,
     KeyInfoColumn,
     KeyProperties,
+    KeyType,
     Subject,
+    _check_issuer,
     generate_csr,
     get_key_info,
     setup_assign,
@@ -23,7 +28,9 @@ from opensighub.setup import (
     setup_unassign,
 )
 from opensighub.tools import OpenSSL, P11Kit
-from opensighub.util import OpensighubError, Pkcs11ObjectType, Pkcs11Uri
+from opensighub.util import BasicConstraints, OpensighubError, Pkcs11ObjectType, Pkcs11Uri, X509Info
+
+UEFI = QualifiedSignerPath.parse("uefi")
 
 
 def test_setup_genkey_requires_softhsm_setup_first(tmp_path, monkeypatch, unit_config):
@@ -65,7 +72,8 @@ def test_setup_genkey_refuses_foreign_objects(
     monkeypatch.setattr(P11Kit, "resolve_token", lambda uri: token_uri)
     monkeypatch.setattr(P11Kit, "resolve", resolve)
     monkeypatch.setattr(P11Kit, "generate_keypair", generate_keypair)
-    monkeypatch.setattr(OpenSSL, "self_signed_cert", lambda *args: None)
+    monkeypatch.setattr(OpenSSL, "generate_csr", lambda *args: None)
+    monkeypatch.setattr("opensighub.setup.issue_certificate", lambda *args: None)
     monkeypatch.setattr(P11Kit, "import_object", lambda *args: None)
     if error:
         with pytest.raises(OpensighubError, match=error):
@@ -412,3 +420,158 @@ def test_setup_genkey_creates_profile_with_yes(softhsm, unit_config, tmp_path, s
     assert unit_config.profiles["product1"].uefi.key.cfg_id == "product1-uefi"
     assert unit_config.profiles["product1"].swu.key.cfg_id == "product1-uefi"
     assert unit_config.default_profile.uefi.key.cfg_id != "product1-uefi"
+
+
+def _setup_genkey_ec(config, key_id, pin_file, **kwargs):
+    setup_genkey(
+        config,
+        key_id,
+        KeyProperties(key_type=KeyType.ECDSA, curve="secp256r1"),
+        token="SoftHSM",
+        pin_source=str(pin_file),
+        **kwargs,
+    )
+
+
+@pytest.mark.integration
+def test_setup_genkey_issues_chain_from_issuers(
+    softhsm, unit_config, tmp_path, token_cert, sample_pin_file
+):
+    unit_config._source = tmp_path / "config.yaml"
+    _setup_genkey_ec(
+        unit_config,
+        "test-root",
+        sample_pin_file,
+        basic_constraints=BasicConstraints(ca=True, pathlen=1),
+        subject=Subject(organization="ACME", common_name="ACME Root CA"),
+    )
+    _setup_genkey_ec(
+        unit_config,
+        "test-int",
+        sample_pin_file,
+        issuer="test-root",
+        basic_constraints=BasicConstraints(ca=True, pathlen=0),
+    )
+    _setup_genkey_ec(
+        unit_config,
+        "test-leaf",
+        sample_pin_file,
+        issuer="test-int",
+        use_for=[UEFI],
+        assume_yes=True,
+    )
+
+    root, inter, leaf = (token_cert(k) for k in ("test-root", "test-int", "test-leaf"))
+    subprocess.check_call(
+        ["openssl", "verify", "-CAfile", str(root), "-untrusted", str(inter), str(leaf)]
+    )
+    root_cert, leaf_cert = (x509.load_pem_x509_certificate(c.read_bytes()) for c in (root, leaf))
+    assert root_cert.subject.rfc4514_string() == "CN=ACME Root CA,O=ACME"
+    root_bc = root_cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+    assert (root_bc.ca, root_bc.path_length) == (True, 1)
+    with pytest.raises(x509.ExtensionNotFound):
+        root_cert.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier)
+    assert leaf_cert.subject.rfc4514_string() == "CN=test-leaf"
+    leaf_bc = leaf_cert.extensions.get_extension_for_class(x509.BasicConstraints)
+    assert leaf_bc.critical and not leaf_bc.value.ca
+    leaf_eku = leaf_cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+    assert ExtendedKeyUsageOID.CODE_SIGNING in leaf_eku
+    assert unit_config.signing_keys["test-leaf"].issuer.cfg_id == "test-int"
+    assert unit_config.uefi.key.cfg_id == "test-leaf"
+    reloaded = Config.from_dict(yaml.safe_load(unit_config._source.read_text()))
+    assert reloaded.signing_keys["test-int"].issuer.cfg_id == "test-root"
+
+
+@pytest.mark.integration
+def test_setup_ca_key_for_signer_warns(softhsm, unit_config, tmp_path, sample_pin_file, caplog):
+    unit_config._source = tmp_path / "config.yaml"
+    with caplog.at_level("WARNING", logger="opensighub"):
+        _setup_genkey_ec(
+            unit_config,
+            "test-root",
+            sample_pin_file,
+            basic_constraints=BasicConstraints(ca=True),
+            use_for=[UEFI],
+            assume_yes=True,
+        )
+    assert "CA key 'test-root' is also used to sign artifacts" in caplog.text
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="opensighub"):
+        setup_assign(unit_config, "test-root", [QualifiedSignerPath.parse("swu")], assume_yes=True)
+    assert "CA key 'test-root' is also used to sign artifacts" in caplog.text
+    caplog.clear()
+    _setup_genkey_ec(unit_config, "test-leaf", sample_pin_file, issuer="test-root")
+    with caplog.at_level("WARNING", logger="opensighub"):
+        setup_assign(unit_config, "test-leaf", [QualifiedSignerPath.parse("swu")], assume_yes=True)
+    assert "CA key" not in caplog.text
+
+
+@pytest.mark.integration
+def test_setup_genkey_validity(softhsm, unit_config, tmp_path, token_cert, sample_pin_file):
+    unit_config._source = tmp_path / "config.yaml"
+    _setup_genkey_ec(
+        unit_config, "test-root", sample_pin_file, basic_constraints=BasicConstraints(ca=True)
+    )
+    _setup_genkey_ec(
+        unit_config,
+        "test-int",
+        sample_pin_file,
+        issuer="test-root",
+        basic_constraints=BasicConstraints(ca=True),
+    )
+    _setup_genkey_ec(unit_config, "test-leaf", sample_pin_file, issuer="test-int")
+    for key_id, days in (("test-root", 3650), ("test-int", 1825), ("test-leaf", 1095)):
+        info = X509Info.from_file(token_cert(key_id))
+        assert (info.not_after - info.not_before).days == days
+    with pytest.raises(
+        OpensighubError,
+        match="Validity of 1825 days exceeds the remaining 1824 days of issuer 'test-int'",
+    ):
+        _setup_genkey_ec(unit_config, "test-leaf2", sample_pin_file, issuer="test-int", days=1825)
+
+
+@pytest.mark.integration
+def test_setup_genkey_rejects_non_ca_issuer(softhsm, unit_config, tmp_path, sample_pin_file):
+    unit_config._source = tmp_path / "config.yaml"
+    _setup_genkey_ec(unit_config, "test-leaf", sample_pin_file)
+    with pytest.raises(
+        OpensighubError, match="Certificate of issuer 'test-leaf' is not a CA certificate"
+    ):
+        _setup_genkey_ec(unit_config, "test-child", sample_pin_file, issuer="test-leaf")
+
+
+@pytest.mark.parametrize("pathlen", [None, 1])
+def test_check_issuer_rejects_pathlen_not_below_issuer(pathlen):
+    validity = (datetime(2026, 1, 1, tzinfo=UTC), datetime(9999, 1, 1, tzinfo=UTC))
+    issuer = X509Info("1", "CN=root", *validity, BasicConstraints(True, 1))
+    with pytest.raises(OpensighubError, match="pathlen must be lower than issuer pathlen 1"):
+        _check_issuer("r", issuer, BasicConstraints(ca=True, pathlen=pathlen), 1)
+
+
+@pytest.mark.integration
+def test_setup_genkey_rejects_ca_below_pathlen_zero(
+    softhsm, unit_config, tmp_path, sample_pin_file
+):
+    unit_config._source = tmp_path / "config.yaml"
+    _setup_genkey_ec(
+        unit_config,
+        "test-root",
+        sample_pin_file,
+        basic_constraints=BasicConstraints(ca=True, pathlen=0),
+    )
+    with pytest.raises(
+        OpensighubError, match="Issuer 'test-root' has pathlen 0 and cannot issue CA certificates"
+    ):
+        _setup_genkey_ec(
+            unit_config,
+            "test-int",
+            sample_pin_file,
+            issuer="test-root",
+            basic_constraints=BasicConstraints(ca=True),
+        )
+
+
+def test_setup_genkey_unknown_issuer_raises(tmp_path, unit_config):
+    unit_config._source = tmp_path / "config.yaml"
+    with pytest.raises(OpensighubError, match="Unknown issuer key 'nope'"):
+        setup_genkey(unit_config, "k", KeyProperties(), token="SoftHSM", issuer="nope")
