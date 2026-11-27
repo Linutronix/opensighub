@@ -27,6 +27,7 @@ from opensighub.util import (
     Pkcs11UriQattr,
     Subject,
     raise_if_tool_missing,
+    x509_cert_pubkey_hash,
 )
 
 logger = logging.getLogger("opensighub")
@@ -263,7 +264,7 @@ def setup_importcert(
 
     if not cert_path.exists():
         raise OpensighubError(f"Certificate file '{cert_path}' not found")
-    cert_hash = OpenSSL.cert_pubkey_hash(cert_path)
+    cert_hash = x509_cert_pubkey_hash(cert_path)
 
     if key_id is not None:
         signing_key = config.signing_keys.get(key_id)
