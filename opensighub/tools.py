@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-import base64
 import hashlib
 import logging
 import re
@@ -115,15 +114,6 @@ class OpenSSL:
         return hashlib.sha256(result.stdout).hexdigest()
 
     @classmethod
-    def cert_pubkey_hash(cls, cert: Path) -> str:
-        """SHA-256 of the DER encoded public key of a certificate."""
-        result = cls._run(
-            ["x509", "-in", str(cert), "-pubkey", "-noout"],
-            f"Failed to read certificate '{cert}'",
-        )
-        return hashlib.sha256(cls._decode_pem(result.stdout)).hexdigest()
-
-    @classmethod
     def sign_digest(
         cls, config: RawSigningCfg[SigningKey], digest: Path, signed_digest: Path
     ) -> None:
@@ -188,10 +178,6 @@ class OpenSSL:
         if "pass phrase" in stderr or "PIN" in stderr:
             return KeyStatus.LOGIN_REQUIRED
         return KeyStatus.OFFLINE
-
-    @staticmethod
-    def _decode_pem(pem: bytes) -> bytes:
-        return base64.b64decode(b"".join(pem.splitlines()[1:-1]))
 
     @staticmethod
     def _run(

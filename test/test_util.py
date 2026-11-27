@@ -16,6 +16,7 @@ from opensighub.util import (
     Pkcs11ObjectType,
     Pkcs11Uri,
     Pkcs11UriQattr,
+    x509_load,
 )
 
 
@@ -254,3 +255,11 @@ def test_p11kit_resolve_refuses_different_ids(monkeypatch, cert_id):
 def test_p11kit_import_object_sets_id(subprocess_fake_run):
     P11Kit.import_object(Pkcs11Uri(token="t"), Path("c.pem"), "k", b"k")
     assert ["--label", "k", "--id", "6b"] == subprocess_fake_run.call_args.args[0][3:7]
+
+
+@pytest.mark.parametrize(
+    "data", [b"hello\n", b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"]
+)
+def test_x509_load_rejects_non_certificates(data):
+    with pytest.raises(OpensighubError, match="'c.pem' is not a PEM or DER encoded certificate"):
+        x509_load(data, "c.pem")
