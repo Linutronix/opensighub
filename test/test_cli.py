@@ -26,7 +26,7 @@ from opensighub.cli import (
 from opensighub.config import QualifiedSignerPath, SignerPath
 from opensighub.debian import DebianSigningJob
 from opensighub.signers import UefiSignJob, UefiVariableSignJob
-from opensighub.util import OpensighubError
+from opensighub.util import BasicConstraints, OpensighubError
 
 
 def test_cli():
@@ -260,6 +260,21 @@ def test_cli_use_for():
         QualifiedSignerPath(SignerPath.UEFI),
         QualifiedSignerPath(SignerPath.HAB4_CSF_KEY, "product1"),
     ]
+
+
+def test_cli_genkey_basic_constraints():
+    run_config = parse_args(["setup", "genkey", "--ca", "--pathlen", "1"])
+    assert run_config.basic_constraints == BasicConstraints(ca=True, pathlen=1)
+    run_config = parse_args(["setup", "genkey", "--ca"])
+    assert run_config.basic_constraints == BasicConstraints(ca=True)
+    run_config = parse_args(["setup", "genkey", "--ca", "--issuer", "root"])
+    assert run_config.basic_constraints == BasicConstraints(ca=True, pathlen=0)
+    run_config = parse_args(["setup", "genkey", "--ca", "--issuer", "root", "--pathlen", "-1"])
+    assert run_config.basic_constraints == BasicConstraints(ca=True)
+    run_config = parse_args(["setup", "genkey"])
+    assert run_config.basic_constraints == BasicConstraints()
+    with pytest.raises(SystemExit):
+        parse_args(["setup", "genkey", "--pathlen", "1"])
 
 
 @pytest.mark.parametrize("use_for", ["/uefi", "product1/nope", "nope", "a b/uefi"])

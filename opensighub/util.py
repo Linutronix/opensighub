@@ -8,13 +8,15 @@ import re
 import shutil
 import string
 from dataclasses import dataclass, field, fields, replace
+from datetime import datetime
 from enum import Enum, StrEnum, auto
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self
 from urllib.parse import quote, unquote, unquote_to_bytes
 
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.x509.oid import NameOID
 
 logger = logging.getLogger("opensighub")
 
@@ -242,6 +244,56 @@ class KeyProperties:
     key_type: KeyType = KeyType.RSA
     bits: int | None = 4096
     curve: str | None = None
+
+
+@dataclass(frozen=True)
+class BasicConstraints:
+    """basicConstraints extension, RFC 5280 4.2.1.9."""
+
+    ca: bool = False
+    pathlen: int | None = None
+
+    def __post_init__(self):
+        if self.pathlen is not None and not self.ca:
+            raise OpensighubError("pathlen is only valid for a CA certificate")
+
+    def fits_in_pathlen_of(self, issuer: Self) -> bool:
+        """pathlen None imposes no limit."""
+        if not self.ca or issuer.pathlen is None:
+            return True
+        return self.pathlen is not None and self.pathlen < issuer.pathlen
+
+
+@dataclass
+class X509Info:
+    serial: str
+    subject: str
+    not_before: datetime
+    not_after: datetime
+    basic_constraints: BasicConstraints
+
+    @classmethod
+    def from_file(cls, cert: Path) -> "X509Info":
+        return cls.from_bytes(cert.read_bytes(), str(cert))
+
+    @classmethod
+    def from_bytes(cls, data: bytes, source: str) -> "X509Info":
+        c = x509_load(data, source)
+        serial = f"{c.serial_number:X}"
+        try:
+            bc = c.extensions.get_extension_for_class(x509.BasicConstraints).value
+            basic_constraints = BasicConstraints(ca=bc.ca, pathlen=bc.path_length)
+        except x509.ExtensionNotFound:
+            basic_constraints = BasicConstraints()
+        return cls(
+            serial=serial.zfill(len(serial) + len(serial) % 2),
+            subject="".join(
+                f"/{a.rfc4514_string({NameOID.EMAIL_ADDRESS: 'emailAddress'})}" for a in c.subject
+            ),
+            not_before=c.not_valid_before_utc,
+            not_after=c.not_valid_after_utc,
+            basic_constraints=basic_constraints,
+        )
 
 
 class KeyStatus(StrEnum):
