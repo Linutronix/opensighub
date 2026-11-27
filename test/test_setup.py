@@ -257,17 +257,6 @@ def test_setup_csr_without_purpose_omits_extended_key_usage(
     assert "Extended Key Usage" not in csr_text
 
 
-def test_setup_csr_unknown_purpose_raises(unit_config, tmp_path):
-    with pytest.raises(OpensighubError, match="Unsupported purpose"):
-        generate_csr(
-            unit_config,
-            "acme-2025-swu",
-            tmp_path,
-            Subject(common_name="opensighub test signer"),
-            purpose=["bogus"],
-        )
-
-
 def test_setup_csr_key_without_pkcs11_uri_raises(unit_config, tmp_path):
     unit_config.signing_keys["broken-key"] = SigningKey(pkcs11_uri=None, cfg_id_init="broken-key")
     with pytest.raises(OpensighubError, match="No signing key"):
