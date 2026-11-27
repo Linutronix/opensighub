@@ -9,6 +9,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
@@ -16,9 +17,11 @@ import yaml
 from platformdirs import user_data_path
 
 from opensighub.config import Config, QualifiedSignerPath, SigningKey
+from opensighub.publicobjects import PublicObjectCache
 from opensighub.signers import confirm_overwrite, confirm_yn
 from opensighub.tools import OpenSSL, P11Kit
 from opensighub.util import (
+    BasicConstraints,
     KeyProperties,
     KeyType,
     OpensighubError,
@@ -26,6 +29,7 @@ from opensighub.util import (
     Pkcs11Uri,
     Pkcs11UriQattr,
     Subject,
+    X509Info,
     raise_if_tool_missing,
     x509_cert_pubkey_hash,
 )
@@ -36,6 +40,23 @@ SOFTHSM_LOCAL_TOKEN_LABEL = "opensighub-local"
 SOFTHSM_LOCAL_PIN = "1234"
 SOFTHSM_LOCAL_SO_PIN = "5678"
 SOFTHSM_TEST_UEFI_KEY_LABEL = "opensighub-test"
+
+
+class ExtendedKeyUsage(StrEnum):
+    """RFC 5280 §4.2.1.12 (OID 2.5.29.37) well-known purposes; openssl's symbolic names."""
+
+    SERVER_AUTH = "serverAuth"
+    CLIENT_AUTH = "clientAuth"
+    CODE_SIGNING = "codeSigning"
+    EMAIL_PROTECTION = "emailProtection"
+    TIME_STAMPING = "timeStamping"
+    OCSP_SIGNING = "OCSPSigning"
+
+
+DEFAULT_PURPOSE = (ExtendedKeyUsage.CODE_SIGNING,)
+SELF_SIGNED_CERT_DAYS = 3650
+ISSUED_CA_CERT_DAYS = 1825
+ISSUED_LEAF_CERT_DAYS = 1095
 
 
 def _opensighub_paths(config_path: Path) -> tuple[Path, Path, Path, Path]:
@@ -122,6 +143,48 @@ def setup_local_token(config_path: Path) -> None:
     )
 
 
+def issue_certificate(
+    config: Config,
+    key_id: str,
+    csr: Path,
+    cert_out: Path,
+    days: int,
+    basic_constraints: BasicConstraints,
+    purpose: Sequence[str] = (),
+) -> None:
+    key = config.signing_keys[key_id]
+    issuer = key.issuer or key
+    issuer_key_uri = replace(issuer.pkcs11_uri, type=Pkcs11ObjectType.PRIVATE)
+    with PublicObjectCache() as certs:
+        issuer_cert = None
+        if key.issuer is not None:
+            issuer_cert = certs.certificate(issuer.pkcs11_uri)
+            _check_issuer(issuer.cfg_id, X509Info.from_file(issuer_cert), basic_constraints, days)
+        OpenSSL.sign_csr(
+            csr, cert_out, days, issuer_key_uri, issuer_cert, basic_constraints, purpose
+        )
+
+
+def _check_issuer(issuer_id: str, issuer: X509Info, requested: BasicConstraints, days: int) -> None:
+    issuer_bc = issuer.basic_constraints
+    if not issuer_bc.ca:
+        raise OpensighubError(f"Certificate of issuer '{issuer_id}' is not a CA certificate")
+    if requested.ca and issuer_bc.pathlen == 0:
+        raise OpensighubError(
+            f"Issuer '{issuer_id}' has pathlen 0 and cannot issue CA certificates"
+        )
+    if not requested.fits_in_pathlen_of(issuer_bc):
+        raise OpensighubError(f"pathlen must be lower than issuer pathlen {issuer_bc.pathlen}")
+    remaining = (issuer.not_after - datetime.now(UTC)).days
+    if remaining <= 0:
+        raise OpensighubError(f"Certificate of issuer '{issuer_id}' has expired")
+    if days > remaining:
+        raise OpensighubError(
+            f"Validity of {days} days exceeds the remaining {remaining} days of issuer "
+            f"'{issuer_id}'. Pass a lower --days or renew the issuer first."
+        )
+
+
 def _confirm_assign_key(
     config: Config, key_id: str, signers: Sequence[QualifiedSignerPath], assume_yes: bool
 ) -> None:
@@ -151,6 +214,11 @@ def setup_genkey(
     token: str = SOFTHSM_LOCAL_TOKEN_LABEL,
     pin_source: str | None = None,
     use_for: Sequence[QualifiedSignerPath] = (),
+    issuer: str | None = None,
+    subject: Subject | None = None,
+    days: int | None = None,
+    basic_constraints: BasicConstraints | None = None,
+    purpose: Sequence[ExtendedKeyUsage] | None = None,
     assume_yes: bool = False,
 ) -> None:
     raise_if_tool_missing("p11-kit", "openssl")
@@ -160,6 +228,22 @@ def setup_genkey(
         raise OpensighubError("Key length missing for RSA key")
     if key_properties.key_type == KeyType.ECDSA and not key_properties.curve:
         raise OpensighubError("Curve missing for EC key")
+    if issuer is not None and issuer not in config.signing_keys:
+        raise OpensighubError(f"Unknown issuer key '{issuer}'")
+    basic_constraints = basic_constraints or BasicConstraints()
+    if purpose is None:
+        purpose = DEFAULT_PURPOSE
+    if days is None:
+        days = (
+            SELF_SIGNED_CERT_DAYS
+            if issuer is None
+            else ISSUED_CA_CERT_DAYS
+            if basic_constraints.ca
+            else ISSUED_LEAF_CERT_DAYS
+        )
+    subject = subject or Subject()
+    if not subject.common_name:
+        subject = replace(subject, common_name=key_id)
     is_local = token == SOFTHSM_LOCAL_TOKEN_LABEL
     _data_dir, _softhsm2_conf, _softhsm2_token, local_pin_file = _opensighub_paths(config._source)
     if is_local and pin_source is None:
@@ -184,20 +268,25 @@ def setup_genkey(
         # This should really be checked by API object handle, but we can't as long as we shell out to p11-kit.
         if Pkcs11ObjectType.PRIVATE not in P11Kit.resolve(key_uri, login=True):
             raise OpensighubError(f"Generated key not available under '{key_uri}'")
-        config.add_signing_key(key_id, key_uri)
+        config.add_signing_key(key_id, key_uri, issuer)
 
-        with tempfile.TemporaryDirectory() as tmp_cert_dir:
-            cert_pem = Path(tmp_cert_dir) / f"{key_id}.pem"
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            csr = Path(tmp_dir) / f"{key_id}.csr"
+            cert_pem = Path(tmp_dir) / f"{key_id}.pem"
             logger.debug(f"Generating certificate for {key_id}")
-            OpenSSL.self_signed_cert(key_uri, Subject(common_name="opensighub"), 3650, cert_pem)
+            OpenSSL.generate_csr(key_uri, subject, csr)
+            issue_certificate(config, key_id, csr, cert_pem, days, basic_constraints, purpose)
             logger.debug(f"Import certificate to {token_uri}")
             P11Kit.import_object(token_uri, cert_pem, key_id, key_uri.id)
     finally:
         config.save()
-    logger.info(
-        f"Key '{key_id}' with self-signed certificate created on token '{token_uri.token}'."
-    )
+    certificate = f"certificate issued by '{issuer}'" if issuer else "self-signed certificate"
+    logger.info(f"Key '{key_id}' with {certificate} created on token '{token_uri.token}'.")
     if use_for:
+        if basic_constraints.ca:
+            logger.warning(
+                f"CA key '{key_id}' is also used to sign artifacts, consider separate keys"
+            )
         _assign_key(config, key_id, use_for)
 
 
@@ -209,6 +298,16 @@ def setup_assign(
     if key_id not in config.signing_keys:
         raise OpensighubError(f"No signing key '{key_id}'")
     _confirm_assign_key(config, key_id, signers, assume_yes)
+    cert_uri = replace(config.signing_keys[key_id].pkcs11_uri, type=Pkcs11ObjectType.CERT)
+    try:
+        info = X509Info.from_bytes(P11Kit.export_object(cert_uri), str(cert_uri))
+    except OpensighubError as e:
+        logger.info(
+            f"Certificate of '{key_id}' not readable, skipping advice on key suitability: {e}"
+        )
+        info = None
+    if info is not None and info.basic_constraints.ca:
+        logger.warning(f"CA key '{key_id}' is also used to sign artifacts, consider separate keys")
     _assign_key(config, key_id, signers)
 
 
@@ -309,17 +408,6 @@ class KeyInfoColumn(StrEnum):
     URI = "uri"
     STATUS = "status"
     PUBKEY_HASH = "pubkey_hash"
-
-
-class ExtendedKeyUsage(StrEnum):
-    """RFC 5280 §4.2.1.12 (OID 2.5.29.37) well-known purposes; openssl's symbolic names."""
-
-    SERVER_AUTH = "serverAuth"
-    CLIENT_AUTH = "clientAuth"
-    CODE_SIGNING = "codeSigning"
-    EMAIL_PROTECTION = "emailProtection"
-    TIME_STAMPING = "timeStamping"
-    OCSP_SIGNING = "OCSPSigning"
 
 
 def generate_csr(

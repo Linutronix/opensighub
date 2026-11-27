@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -16,6 +17,8 @@ import pytest
 import yaml
 
 from opensighub.config import Config
+from opensighub.tools import P11Kit
+from opensighub.util import Pkcs11ObjectType
 
 
 def pytest_collection_modifyitems(items):
@@ -396,6 +399,19 @@ def unit_config(unit_config_yaml):
     # repo_pubkey_file, signing_config_yaml_block
     cfg_dict = yaml.safe_load(unit_config_yaml)
     return Config.from_dict(cfg_dict)
+
+
+@pytest.fixture
+def token_cert(unit_config, tmp_path):
+    """Export the certificate of a key in unit_config from the token to a PEM file."""
+
+    def _make_token_cert(key_id):
+        uri = replace(unit_config.signing_keys[key_id].pkcs11_uri, type=Pkcs11ObjectType.CERT)
+        cert = tmp_path / f"{key_id}.pem"
+        cert.write_bytes(P11Kit.export_object(uri))
+        return cert
+
+    return _make_token_cert
 
 
 @pytest.fixture

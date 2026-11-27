@@ -261,6 +261,11 @@ class GenKeyCmd(BaseCmd):
     token: str
     pin_source: str | None
     use_for: list[QualifiedSignerPath]
+    issuer: str | None = None
+    subject: setup.Subject | None = None
+    days: int | None = None
+    basic_constraints: setup.BasicConstraints = field(default_factory=setup.BasicConstraints)
+    purpose: list[setup.ExtendedKeyUsage] | None = None
 
 
 @dataclass
@@ -437,6 +442,41 @@ def _add_profile_argument(parser: argparse.ArgumentParser) -> argparse.Action:
     )
 
 
+def _add_subject_arguments(parser: argparse.ArgumentParser, common_name_default: str = "") -> None:
+    group = parser.add_argument_group("certificate subject")
+    group.add_argument("--country", help="Subject countryName (C).")
+    group.add_argument("--state-or-province", help="Subject stateOrProvinceName (ST).")
+    group.add_argument("--locality", help="Subject localityName (L).")
+    group.add_argument("--organization", help="Subject organizationName (O).")
+    group.add_argument("--organizational-unit", help="Subject organizationalUnitName (OU).")
+    group.add_argument(
+        "--common-name", help=f"Subject commonName (CN). {common_name_default}".rstrip()
+    )
+    group.add_argument("--email-address", help="Subject emailAddress.")
+
+
+def make_subject_from_args(args: argparse.Namespace) -> setup.Subject:
+    return setup.Subject(
+        country=args.country,
+        state_or_province=args.state_or_province,
+        locality=args.locality,
+        organization=args.organization,
+        organizational_unit=args.organizational_unit,
+        common_name=args.common_name,
+        email_address=args.email_address,
+    )
+
+
+def _add_purpose_argument(parser: argparse._ActionsContainer, usage: str) -> None:
+    parser.add_argument(
+        "--purpose",
+        type=_comma_separated_enum(setup.ExtendedKeyUsage),
+        default=None,
+        help="Comma-separated X.509v3 extended key usage purpose(s) (OID 2.5.29.37, RFC 5280 "
+        f"§4.2.1.12) {usage} Available: {', '.join(setup.ExtendedKeyUsage)}.",
+    )
+
+
 def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Sign artifacts or packages according to various schemes."
@@ -590,7 +630,8 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
         type=_key_id,
         help="ID to generate the key under in configuration signing-keys section. Defaults to '%(default)s'.",
     )
-    genkey_parser.add_argument(
+    key_group = genkey_parser.add_argument_group("key")
+    key_group.add_argument(
         "--type",
         dest="key_type",
         type=setup.KeyType,
@@ -598,23 +639,24 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
         default=setup.KeyType.RSA,
         help="Type of key to generate. Defaults to '%(default)s'.",
     )
-    genkey_parser.add_argument(
+    key_group.add_argument(
         "--bits",
         type=int,
         default=4096,
         help="Number of bits for an rsa key. Defaults to %(default)s.",
     )
-    genkey_parser.add_argument(
+    key_group.add_argument(
         "--curve",
         help="Curve name for an ecdsa key, e.g. secp256r1. Required if --type=ecdsa.",
     )
-    genkey_parser.add_argument(
+    token_group = genkey_parser.add_argument_group("token")
+    token_group.add_argument(
         "--token",
         default=setup.SOFTHSM_LOCAL_TOKEN_LABEL,
         help="PKCS#11 token to generate the key on. Defaults to the local SoftHSM token"
         " ('%(default)s').",
     )
-    genkey_parser.add_argument(
+    token_group.add_argument(
         "--pin-source",
         help="Path to a file with the PIN for --token. Defaults to the local SoftHSM token's PIN"
         " if --token is left at its default; omitted otherwise, assuming the token is set up to"
@@ -628,6 +670,36 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
         f"{', '.join(SignerPath)}. The 'profile/signer' form assigns to a specific profile rather "
         "than the default profile.",
     )
+    cert_group = genkey_parser.add_argument_group("certificate")
+    genkey_issuer_arg = cert_group.add_argument(
+        "--issuer",
+        type=_key_id,
+        help="ID of existing key that issues the certificate for the new key. Self-signed "
+        "if omitted.",
+    )
+    cert_group.add_argument(
+        "--ca",
+        action="store_true",
+        help="Make the key a CA, so it can issue certificates for other keys. See --issuer.",
+    )
+    cert_group.add_argument(
+        "--pathlen",
+        type=int,
+        help="Allowed CA levels below this CA, -1 for no limit. Defaults to -1 without --issuer "
+        "and 0 with --issuer. Requires --ca.",
+    )
+    cert_group.add_argument(
+        "--days",
+        type=int,
+        help="Validity in days, at most the issuer's remaining validity. Defaults to "
+        f"{setup.SELF_SIGNED_CERT_DAYS} for self-signed, {setup.ISSUED_CA_CERT_DAYS} for issued "
+        f"CA and {setup.ISSUED_LEAF_CERT_DAYS} for issued leaf keys.",
+    )
+    _add_purpose_argument(
+        cert_group,
+        f"to set in a non-CA certificate. Defaults to {','.join(setup.DEFAULT_PURPOSE)}.",
+    )
+    _add_subject_arguments(genkey_parser, "Defaults to --key-id.")
     delkey_parser = setup_sub_parsers.add_parser(
         "delkey",
         help="Delete a signing key from its token and from the configuration.",
@@ -724,20 +796,10 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
         type=_key_id,
         help="ID of the key in config.yaml's signing-keys section to generate a CSR for.",
     )
-    csr_parser.add_argument("--country", help="Subject countryName (C).")
-    csr_parser.add_argument("--state-or-province", help="Subject stateOrProvinceName (ST).")
-    csr_parser.add_argument("--locality", help="Subject localityName (L).")
-    csr_parser.add_argument("--organization", help="Subject organizationName (O).")
-    csr_parser.add_argument("--organizational-unit", help="Subject organizationalUnitName (OU).")
-    csr_parser.add_argument("--common-name", help="Subject commonName (CN).")
-    csr_parser.add_argument("--email-address", help="Subject emailAddress.")
-    csr_parser.add_argument(
-        "--purpose",
-        type=_comma_separated_enum(setup.ExtendedKeyUsage),
-        default=None,
-        help="Comma-separated X.509v3 extended key usage purpose(s) (OID 2.5.29.37, RFC 5280 "
-        f"§4.2.1.12) to request in the CSR. Available: {', '.join(setup.ExtendedKeyUsage)}. "
-        "Whether the issuing CA honors this depends on its policy.",
+    _add_subject_arguments(csr_parser)
+    _add_purpose_argument(
+        csr_parser,
+        "to request in the CSR. Whether the issuing CA honors this depends on its policy.",
     )
 
     if generate_completion:
@@ -757,6 +819,7 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
         delkey_key_id_arg.complete = _LISTKEYS_KEY_ID_COMPLETE  # type: ignore[attr-defined]
         assign_key_id_arg.complete = _LISTKEYS_KEY_ID_COMPLETE  # type: ignore[attr-defined]
         importcert_key_id_arg.complete = _LISTKEYS_KEY_ID_COMPLETE  # type: ignore[attr-defined]
+        genkey_issuer_arg.complete = _LISTKEYS_KEY_ID_COMPLETE  # type: ignore[attr-defined]
         for profile_arg in profile_args:
             profile_arg.complete = _PROFILE_COMPLETE  # type: ignore[attr-defined]
 
@@ -776,6 +839,16 @@ def parse_args(arg_list: list[str] | None = None) -> SigningCmd | SetupCmd:
     if args.command == "setup" and args.setup_command == "softhsm":
         return SoftHsmCmd(config_path=Path(args.config), output=Path(args.output))
     if args.command == "setup" and args.setup_command == "genkey":
+        if args.pathlen is not None and not args.ca:
+            parser.error("--pathlen requires --ca")
+        if args.pathlen is not None and args.pathlen < -1:
+            parser.error("--pathlen must be -1 or greater")
+        if args.pathlen == -1:
+            pathlen = None
+        elif args.pathlen is None and args.ca and args.issuer:
+            pathlen = 0
+        else:
+            pathlen = args.pathlen
         return GenKeyCmd(
             config_path=Path(args.config),
             output=Path(args.output),
@@ -789,6 +862,11 @@ def parse_args(arg_list: list[str] | None = None) -> SigningCmd | SetupCmd:
             token=args.token,
             pin_source=args.pin_source,
             use_for=args.use_for,
+            issuer=args.issuer,
+            subject=make_subject_from_args(args),
+            days=args.days,
+            basic_constraints=setup.BasicConstraints(ca=args.ca, pathlen=pathlen),
+            purpose=args.purpose,
         )
     if args.command == "setup" and args.setup_command == "delkey":
         return DelKeyCmd(
@@ -830,15 +908,7 @@ def parse_args(arg_list: list[str] | None = None) -> SigningCmd | SetupCmd:
             config_path=Path(args.config),
             output=Path(args.output),
             key_id=args.key_id,
-            subject=setup.Subject(
-                country=args.country,
-                state_or_province=args.state_or_province,
-                locality=args.locality,
-                organization=args.organization,
-                organizational_unit=args.organizational_unit,
-                common_name=args.common_name,
-                email_address=args.email_address,
-            ),
+            subject=make_subject_from_args(args),
             assume_yes=args.yes,
             purpose=args.purpose,
         )
@@ -936,6 +1006,11 @@ def run_setup(run_config: SetupCmd) -> None:
             run_config.token,
             run_config.pin_source,
             run_config.use_for,
+            run_config.issuer,
+            run_config.subject,
+            run_config.days,
+            run_config.basic_constraints,
+            run_config.purpose,
             assume_yes=run_config.assume_yes,
         )
     elif isinstance(run_config, DelKeyCmd):
