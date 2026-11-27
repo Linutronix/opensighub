@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import hashlib
 import logging
 import re
 import shutil
@@ -11,6 +12,9 @@ from enum import Enum, StrEnum, auto
 from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import quote, unquote, unquote_to_bytes
+
+from cryptography import x509
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 logger = logging.getLogger("opensighub")
 
@@ -244,3 +248,22 @@ class KeyStatus(StrEnum):
     OFFLINE = "offline"
     AVAILABLE = "available"
     LOGIN_REQUIRED = "loginrequired"
+
+
+def x509_load(data: bytes, source: str) -> x509.Certificate:
+    is_pem = b"-----BEGIN CERTIFICATE-----" in data
+    try:
+        if is_pem:
+            return x509.load_pem_x509_certificate(data)
+        return x509.load_der_x509_certificate(data)
+    except ValueError as e:
+        raise OpensighubError(f"'{source}' is not a PEM or DER encoded certificate") from e
+
+
+def x509_cert_pubkey_hash(cert_path: Path) -> str:
+    spki = (
+        x509_load(cert_path.read_bytes(), str(cert_path))
+        .public_key()
+        .public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+    )
+    return hashlib.sha256(spki).hexdigest()
