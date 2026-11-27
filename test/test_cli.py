@@ -159,6 +159,12 @@ def test_cli_debsign_sbuild_args_require_build():
         parse_args(argv)
 
 
+def test_cli_csr_unknown_purpose(capsys):
+    with pytest.raises(SystemExit):
+        parse_args(["setup", "csr", "product1", "--purpose", "codeSigning,bogus"])
+    assert "Available: " in capsys.readouterr().err
+
+
 def test_cli_efibinarysign_detached():
     argv = [
         "--config",
