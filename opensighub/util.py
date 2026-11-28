@@ -2,14 +2,12 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-import base64
-import hashlib
 import logging
 import re
 import shutil
 import string
 import subprocess
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from dataclasses import dataclass, field, fields, replace
 from enum import Enum, StrEnum, auto
 from pathlib import Path
@@ -372,164 +370,6 @@ def pkcs11_delete_key_and_cert(key_uri: Pkcs11Uri) -> set[Pkcs11ObjectType]:
         if obj_type in present:
             pkcs11_delete_object(replace(key_uri, type=obj_type))
     return present
-
-
-def x509_generate_self_signed_cert(
-    token: str, pkcs11_key_id: str, pin_source: str | None, cert_pem: Path
-):
-    try:
-        result = subprocess.run(
-            [
-                "openssl",
-                "req",
-                "-provider",
-                "pkcs11",
-                "-new",
-                "-batch",
-                "-x509",
-                "-days",
-                "3650",
-                "-subj",
-                csr_openssl_subject(Subject(common_name="opensighub")),
-                "-key",
-                str(
-                    Pkcs11Uri(
-                        token=token,
-                        object=pkcs11_key_id,
-                        qattr=Pkcs11UriQattr(pin_source=pin_source) if pin_source else None,
-                    )
-                ),
-                "-out",
-                str(cert_pem),
-            ],
-            capture_output=True,
-            start_new_session=True,
-            check=True,
-        )
-    except subprocess.CalledProcessError as e:
-        raise OpensighubError(
-            f"Failed to generate self-signed certificate for '{pkcs11_key_id}' on token "
-            f"'{token}': {_subprocess_error_detail(e)}"
-        ) from e
-    log_subprocess_output(result)
-
-
-def x509_generate_csr(
-    key_uri: str, subject: Subject, csr_path: Path, purpose: Sequence[str] | None = None
-):
-    try:
-        result = subprocess.run(
-            [
-                "openssl",
-                "req",
-                "-provider",
-                "pkcs11",
-                "-new",
-                "-batch",
-                "-subj",
-                csr_openssl_subject(subject),
-                *(["-addext", f"extendedKeyUsage={','.join(purpose)}"] if purpose else []),
-                "-key",
-                key_uri,
-                "-out",
-                str(csr_path),
-            ],
-            capture_output=True,
-            check=True,
-        )
-    except subprocess.CalledProcessError as e:
-        raise OpensighubError(
-            f"Failed to generate CSR for '{key_uri}': {_subprocess_error_detail(e)}"
-        ) from e
-    log_subprocess_output(result)
-
-
-def key_status(pkcs11_uri: str | None) -> KeyStatus:
-    if pkcs11_uri is None:
-        return KeyStatus.INVALID
-    try:
-        Pkcs11Uri.try_parse(pkcs11_uri)
-        provider = "pkcs11"
-    except ValueError:
-        return KeyStatus.INVALID
-    try:
-        result = subprocess.run(
-            ["openssl", "storeutl", "-provider", provider, pkcs11_uri],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-            start_new_session=True,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return KeyStatus.OFFLINE
-    match = re.search(r"Total found:\s+(\d+)", result.stdout)
-    if match and int(match.group(1)) > 0:
-        return KeyStatus.AVAILABLE
-    if "pass phrase" in result.stderr or "PIN" in result.stderr:
-        return KeyStatus.LOGIN_REQUIRED
-    return KeyStatus.OFFLINE
-
-
-def pkcs11_pubkey_hash(uri: Pkcs11Uri) -> str:
-    pubkey_uri = replace(uri, type=Pkcs11ObjectType.PUBLIC)
-    try:
-        result = subprocess.run(
-            [
-                "openssl",
-                "pkey",
-                "-provider",
-                "pkcs11",
-                "-pubin",
-                "-in",
-                str(pubkey_uri),
-                "-pubout",
-                "-outform",
-                "DER",
-            ],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=5,
-            check=True,
-            start_new_session=True,
-        )
-    except subprocess.CalledProcessError as e:
-        raise OpensighubError(
-            f"Failed to read public key for '{pubkey_uri}': {_subprocess_error_detail(e)}"
-        ) from e
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise OpensighubError(f"Failed to read public key for '{pubkey_uri}': {e}") from e
-    return hashlib.sha256(result.stdout).hexdigest()
-
-
-def x509_cert_pubkey_hash(cert_path: Path) -> str:
-    try:
-        pem = subprocess.run(
-            ["openssl", "x509", "-in", str(cert_path), "-pubkey", "-noout"],
-            capture_output=True,
-            check=True,
-        ).stdout
-    except subprocess.CalledProcessError as e:
-        raise OpensighubError(
-            f"Failed to read certificate '{cert_path}': {_subprocess_error_detail(e)}"
-        ) from e
-    der = base64.b64decode(b"".join(pem.splitlines()[1:-1]))
-    return hashlib.sha256(der).hexdigest()
-
-
-def csr_openssl_subject(subject: Subject) -> str:
-    fields = [
-        ("C", subject.country),
-        ("ST", subject.state_or_province),
-        ("L", subject.locality),
-        ("O", subject.organization),
-        ("OU", subject.organizational_unit),
-        ("CN", subject.common_name),
-        ("emailAddress", subject.email_address),
-    ]
-    escaped = [(name, value.replace("/", "\\/")) for name, value in fields if value]
-    return "/" + "/".join(f"{name}={value}" for name, value in escaped)
 
 
 def log_subprocess_output(result: subprocess.CompletedProcess[bytes]) -> None:
