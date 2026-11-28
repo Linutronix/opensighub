@@ -155,24 +155,29 @@ def setup_genkey(
     token_uri = P11Kit.resolve_token(
         Pkcs11Uri(token=token, qattr=Pkcs11UriQattr(pin_source=pin_source) if pin_source else None)
     )
-    key_uri = replace(token_uri, object=key_id)
+    key_uri = replace(token_uri, object=key_id, id=key_id.encode())
+    if key_id in config.signing_keys:
+        raise OpensighubError(f"Key '{key_id}' is already configured")
+    if P11Kit.resolve(replace(token_uri, object=key_id), login=True):
+        raise OpensighubError(f"Objects with label '{key_id}' already exist")
+    if P11Kit.resolve(replace(token_uri, id=key_uri.id), login=True):
+        raise OpensighubError(f"Objects with ID '{key_id}' already exist")
 
     try:
-        if P11Kit.resolve(key_uri, login=True):
-            logger.warning(f"Key '{key_id}' already exists, skipping generation")
-        else:
-            logger.info(f"Generating key on {token_uri}")
-            P11Kit.generate_keypair(token_uri, key_id, key_properties)
-            config.add_signing_key(key_id, str(key_uri))
-
-            with tempfile.TemporaryDirectory() as tmp_cert_dir:
-                cert_pem = Path(tmp_cert_dir) / f"{key_id}.pem"
-                logger.info(f"Generating certificate for {key_id}")
-                OpenSSL.self_signed_cert(key_uri, Subject(common_name="opensighub"), 3650, cert_pem)
-                logger.info(f"Import certificate to {token_uri}")
-                P11Kit.import_object(token_uri, cert_pem, key_id, key_id.encode())
-
+        logger.info(f"Generating key on {token_uri}")
+        P11Kit.generate_keypair(token_uri, key_id, key_properties)
+        # This should really be checked by API object handle, but we can't as long as we shell out to p11-kit.
+        if Pkcs11ObjectType.PRIVATE not in P11Kit.resolve(key_uri, login=True):
+            raise OpensighubError(f"Generated key not available under '{key_uri}'")
         config.add_signing_key(key_id, str(key_uri))
+
+        with tempfile.TemporaryDirectory() as tmp_cert_dir:
+            cert_pem = Path(tmp_cert_dir) / f"{key_id}.pem"
+            logger.info(f"Generating certificate for {key_id}")
+            OpenSSL.self_signed_cert(key_uri, Subject(common_name="opensighub"), 3650, cert_pem)
+            logger.info(f"Import certificate to {token_uri}")
+            P11Kit.import_object(token_uri, cert_pem, key_id, key_uri.id)
+
         for use in use_for:
             config.set_key_for_signer(use.split(":"), key_id)
     finally:
