@@ -152,13 +152,13 @@ def setup_genkey(
         if not local_pin_file.exists():
             raise OpensighubError("Run 'opensighub setup softhsm' first.")
         pin_source = str(local_pin_file)
-    token_uri = Pkcs11Uri(
-        token=token, qattr=Pkcs11UriQattr(pin_source=pin_source) if pin_source else None
+    token_uri = P11Kit.resolve_token(
+        Pkcs11Uri(token=token, qattr=Pkcs11UriQattr(pin_source=pin_source) if pin_source else None)
     )
     key_uri = replace(token_uri, object=key_id)
 
     try:
-        if P11Kit.object_exists(key_uri):
+        if P11Kit.resolve(key_uri, login=True):
             logger.warning(f"Key '{key_id}' already exists, skipping generation")
         else:
             logger.info(f"Generating key on {token_uri}")
@@ -170,7 +170,7 @@ def setup_genkey(
                 logger.info(f"Generating certificate for {key_id}")
                 OpenSSL.self_signed_cert(key_uri, Subject(common_name="opensighub"), 3650, cert_pem)
                 logger.info(f"Import certificate to {token_uri}")
-                P11Kit.import_object(token_uri, cert_pem, key_id)
+                P11Kit.import_object(token_uri, cert_pem, key_id, key_id.encode())
 
         config.add_signing_key(key_id, str(key_uri))
         for use in use_for:
@@ -239,14 +239,17 @@ def setup_importcert(
 
     token_uri = Pkcs11Uri(token=key_uri.token, qattr=key_uri.qattr)
     cert_uri = replace(key_uri, type=Pkcs11ObjectType.CERT)
-    if P11Kit.object_exists(cert_uri):
+    key = P11Kit.resolve(replace(key_uri, type=Pkcs11ObjectType.PUBLIC))
+    if Pkcs11ObjectType.PUBLIC not in key:
+        raise OpensighubError(f"No public key '{key_uri}' found on the token")
+    if Pkcs11ObjectType.CERT in P11Kit.resolve(cert_uri):
         confirm_overwrite(
             f"certificate for key '{key_id}' on token '{key_uri.token}'", force_overwrite
         )
         P11Kit.delete_object(cert_uri)
         logger.debug("Previous certificate deleted")
 
-    P11Kit.import_object(token_uri, cert_path, key_id)
+    P11Kit.import_object(token_uri, cert_path, key_id, key[Pkcs11ObjectType.PUBLIC].uri.id)
     logger.info(f"Certificate imported for key '{key_id}'.")
 
 
