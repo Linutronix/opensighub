@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from opensighub.cache import CertCache
 from opensighub.cli import UefiVarSignCmd, sign_main
 from opensighub.config import Hab4SigningCfg, RawSigningCfg
 from opensighub.signers import (
@@ -22,7 +23,7 @@ from opensighub.signers import (
     UefiVariableSign,
     UefiVariableSignJob,
 )
-from opensighub.util import CertCache, OpensighubError, Pkcs11Uri
+from opensighub.util import OpensighubError, Pkcs11Uri
 
 
 @pytest.mark.integration
