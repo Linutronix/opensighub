@@ -2,7 +2,9 @@
 #
 # SPDX-License-Identifier: 0BSD
 
+import re
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -173,7 +175,7 @@ class FakeToken:
         self.listed = 0
         self.deleted: list[Pkcs11ObjectType | None] = []
 
-    def list_objects(self, scope):
+    def list_objects(self, scope, login):
         self.listed += 1
         return [Pkcs11Object(replace(scope, type=t), "k", "6b") for t in self.objects]
 
@@ -189,10 +191,66 @@ class FakeToken:
 @pytest.mark.parametrize("cascade", [False, True])
 def test_pkcs11_delete_key_and_cert_deletes_private_key_last(monkeypatch, cascade):
     token = FakeToken(cascade)
-    monkeypatch.setattr(P11Kit, "list_objects", token.list_objects)
+    monkeypatch.setattr(P11Kit, "_list_objects", token.list_objects)
     monkeypatch.setattr(P11Kit, "delete_object", token.delete_object)
     deleted = P11Kit.delete_key_and_cert(Pkcs11Uri(token="t", object="k"))
     assert deleted == {"private", "public", "cert"}
     assert token.deleted == ["cert", "public", "private"]
     assert token.listed == 1
     assert token.objects == {"secret-key", "data"}
+
+
+def test_p11kit_resolve_refuses_ambiguous_class(monkeypatch):
+    uri = Pkcs11Uri(token="t", object="k")
+    objects = [
+        Pkcs11Object(replace(uri, token="t1", type=Pkcs11ObjectType.PRIVATE), "k", "6b"),
+        Pkcs11Object(replace(uri, token="t1", type=Pkcs11ObjectType.CERT), "k", "6b"),
+        Pkcs11Object(replace(uri, token="t2", type=Pkcs11ObjectType.PRIVATE), "k", "6b"),
+    ]
+    monkeypatch.setattr(P11Kit, "_list_objects", lambda uri, login: objects)
+    with pytest.raises(
+        OpensighubError,
+        match="'pkcs11:token=t;object=k' matches multiple private objects: .*t1.*t2",
+    ):
+        P11Kit.resolve(uri)
+    monkeypatch.setattr(P11Kit, "_list_objects", lambda uri, login: objects[:2])
+    assert set(P11Kit.resolve(uri)) == {Pkcs11ObjectType.PRIVATE, Pkcs11ObjectType.CERT}
+
+
+@pytest.mark.parametrize(
+    ("listed", "error"),
+    [
+        (b"pkcs11:model=m;manufacturer=v;serial=1;token=t\n", None),
+        (b"", "No token matches 'pkcs11:token=t?pin-source=/pin'"),
+        (
+            b"pkcs11:serial=1;token=t\npkcs11:serial=2;token=t\n",
+            "'pkcs11:token=t?pin-source=/pin' matches multiple tokens: pkcs11:serial=1;token=t, pkcs11:serial=2;token=t",
+        ),
+    ],
+)
+def test_p11kit_resolve_token(subprocess_fake_run, listed, error):
+    subprocess_fake_run.return_value.stdout = listed
+    qattr = Pkcs11UriQattr(pin_source="/pin")
+    if error:
+        with pytest.raises(OpensighubError, match=re.escape(error)):
+            P11Kit.resolve_token(Pkcs11Uri(token="t", qattr=qattr))
+    else:
+        token_uri = P11Kit.resolve_token(Pkcs11Uri(token="t", qattr=qattr))
+        assert (token_uri.serial, token_uri.model, token_uri.qattr) == ("1", "m", qattr)
+
+
+@pytest.mark.parametrize("cert_id", [b"other", None])
+def test_p11kit_resolve_refuses_different_ids(monkeypatch, cert_id):
+    uri = Pkcs11Uri(token="t", object="k")
+    key = Pkcs11Object(replace(uri, type=Pkcs11ObjectType.PRIVATE, id=b"k"), "k", "6b")
+    cert = Pkcs11Object(replace(uri, type=Pkcs11ObjectType.CERT, id=cert_id), "k", "")
+    monkeypatch.setattr(P11Kit, "_list_objects", lambda uri, login: [key, cert])
+    with pytest.raises(
+        OpensighubError, match="'pkcs11:token=t;object=k' matches objects with different IDs"
+    ):
+        P11Kit.resolve(uri)
+
+
+def test_p11kit_import_object_sets_id(subprocess_fake_run):
+    P11Kit.import_object(Pkcs11Uri(token="t"), Path("c.pem"), "k", b"k")
+    assert ["--label", "k", "--id", "6b"] == subprocess_fake_run.call_args.args[0][3:7]

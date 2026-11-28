@@ -221,14 +221,37 @@ class P11Kit:
     """Wrap the p11-kit command line tool."""
 
     @classmethod
-    def list_objects(cls, token_uri: Pkcs11Uri) -> list[Pkcs11Object]:
-        result = cls._run(["list-objects"], token_uri, f"Failed to list objects on '{token_uri}'")
-        return cls._decode_objects(result.stdout.decode())
+    def resolve(
+        cls, uri: Pkcs11Uri, login: bool = False
+    ) -> dict[Pkcs11ObjectType | None, Pkcs11Object]:
+        """Find object set by URI.
+
+        The result is considered valid if all objects correlate per ID, and if there are no duplicate types.
+        Raises otherwise.
+        """
+        objects = cls._list_objects(uri, login)
+        matches = ", ".join(str(o.uri) for o in objects)
+        if len({o.uri.id or None for o in objects}) > 1:
+            raise OpensighubError(f"'{uri}' matches objects with different IDs: {matches}")
+        by_type: dict[Pkcs11ObjectType | None, Pkcs11Object] = {}
+        for obj in objects:
+            if obj.uri.type in by_type:
+                raise OpensighubError(f"'{uri}' matches multiple {obj.uri.type} objects: {matches}")
+            by_type[obj.uri.type] = obj
+        return by_type
 
     @classmethod
-    def object_exists(cls, uri: Pkcs11Uri) -> bool:
-        assert uri.object is not None
-        return bool(cls.list_objects(uri))
+    def resolve_token(cls, token_uri: Pkcs11Uri) -> Pkcs11Uri:
+        """Find token by URI. Raises unless exactly one token matches."""
+        result = cls._run(
+            ["list-tokens", "--only-uris"], token_uri, f"Failed to list tokens for '{token_uri}'"
+        )
+        tokens = result.stdout.decode().split()
+        if not tokens:
+            raise OpensighubError(f"No token matches '{token_uri}'")
+        if len(tokens) > 1:
+            raise OpensighubError(f"'{token_uri}' matches multiple tokens: {', '.join(tokens)}")
+        return replace(Pkcs11Uri.try_parse(tokens[0]), qattr=token_uri.qattr)
 
     @classmethod
     def export_object(cls, uri: Pkcs11Uri) -> bytes:
@@ -251,9 +274,17 @@ class P11Kit:
         )
 
     @classmethod
-    def import_object(cls, token_uri: Pkcs11Uri, pem_file: Path, key_id: str):
+    def import_object(
+        cls, token_uri: Pkcs11Uri, pem_file: Path, key_id: str, object_id: bytes | None = None
+    ):
         cls._run(
-            ["import-object", f"--file={pem_file}", "--label", key_id],
+            [
+                "import-object",
+                f"--file={pem_file}",
+                "--label",
+                key_id,
+                *(["--id", object_id.hex()] if object_id else []),
+            ],
             token_uri,
             f"Failed to import object '{key_id}' on '{token_uri}'",
             login=True,
@@ -269,15 +300,18 @@ class P11Kit:
         deleted types."""
         assert key_uri.object is not None
         order = (Pkcs11ObjectType.CERT, Pkcs11ObjectType.PUBLIC, Pkcs11ObjectType.PRIVATE)
-        present = set(order) & {
-            obj.uri.type for obj in cls.list_objects(replace(key_uri, type=None))
-        }
+        present = set(order) & set(cls.resolve(replace(key_uri, type=None), login=True))
         if not present:
             raise OpensighubError(f"No objects for key '{key_uri}' found on token")
         for obj_type in order:
             if obj_type in present:
                 cls.delete_object(replace(key_uri, type=obj_type))
         return present
+
+    @classmethod
+    def _list_objects(cls, uri: Pkcs11Uri, login: bool) -> list[Pkcs11Object]:
+        result = cls._run(["list-objects"], uri, f"Failed to list objects on '{uri}'", login)
+        return cls._decode_objects(result.stdout.decode())
 
     @staticmethod
     def _encode_key_properties(key_properties: KeyProperties) -> list[str]:
