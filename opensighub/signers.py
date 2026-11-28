@@ -78,6 +78,20 @@ class UefiSign:
         self.config = config
         self.force_overwrite = force_overwrite
 
+    @classmethod
+    def from_config(
+        cls,
+        public_objects: PublicObjectCache,
+        config: UefiSigningCfg | None,
+        force_overwrite: bool = False,
+    ) -> Self | None:
+        verified = config.verified() if config else None
+        if verified is None:
+            return None
+        signer = cls(public_objects, verified, force_overwrite)
+        signer.validate()
+        return signer
+
     def validate(self) -> None:
         raise_if_tool_missing("sbsign")
 
@@ -126,6 +140,17 @@ class SwuSign:
         self.public_objects: PublicObjectCache = public_objects
         self.config = config
 
+    @classmethod
+    def from_config(
+        cls, public_objects: PublicObjectCache, config: SwuSigningCfg | None
+    ) -> Self | None:
+        verified = config.verified() if config else None
+        if verified is None:
+            return None
+        signer = cls(public_objects, verified)
+        signer.validate()
+        return signer
+
     def validate(self) -> None:
         raise_if_tool_missing("swugenerator")
 
@@ -166,6 +191,17 @@ class UefiVariableSign:
     def __init__(self, public_objects: PublicObjectCache, config: UefiSigningCfg[SigningKey]):
         self.public_objects: PublicObjectCache = public_objects
         self.config = config
+
+    @classmethod
+    def from_config(
+        cls, public_objects: PublicObjectCache, config: UefiSigningCfg | None
+    ) -> Self | None:
+        verified = config.verified() if config else None
+        if verified is None:
+            return None
+        signer = cls(public_objects, verified)
+        signer.validate()
+        return signer
 
     def validate(self) -> None:
         raise_if_tool_missing("sbvarsign")
@@ -226,6 +262,17 @@ class LinuxModuleSign:
         self.public_objects: PublicObjectCache = public_objects
         self.config = config
 
+    @classmethod
+    def from_config(
+        cls, public_objects: PublicObjectCache, config: LinuxModuleSigningCfg | None
+    ) -> Self | None:
+        verified = config.verified() if config else None
+        if verified is None:
+            return None
+        signer = cls(public_objects, verified)
+        signer.validate()
+        return signer
+
     def validate(self) -> None:
         raise_if_tool_missing("sign-file")
 
@@ -267,6 +314,17 @@ class Hab4Sign:
     def __init__(self, public_objects: PublicObjectCache, config: Hab4SigningCfg[SigningKey]):
         self.public_objects: PublicObjectCache = public_objects
         self.config = config
+
+    @classmethod
+    def from_config(
+        cls, public_objects: PublicObjectCache, config: Hab4SigningCfg | None
+    ) -> Self | None:
+        verified = config.verified() if config else None
+        if verified is None:
+            return None
+        signer = cls(public_objects, verified)
+        signer.validate()
+        return signer
 
     def validate(self) -> None:
         if self.config.srk_index is None:
@@ -408,6 +466,17 @@ class RawSign:
     def __init__(self, public_objects: PublicObjectCache, config: RawSigningCfg[SigningKey]):
         self.public_objects: PublicObjectCache = public_objects
         self.config = config
+
+    @classmethod
+    def from_config(
+        cls, public_objects: PublicObjectCache, config: RawSigningCfg | None
+    ) -> Self | None:
+        verified = config.verified() if config else None
+        if verified is None:
+            return None
+        signer = cls(public_objects, verified)
+        signer.validate()
+        return signer
 
     def validate(self) -> None:
         if self.config.alg_hash is None:
@@ -571,11 +640,11 @@ class SignerRegistry:
         return instance
 
     @staticmethod
-    def _assigned(verified: T | None, config: Config, *paths: SignerPath) -> T:
-        if verified is None:
+    def _assigned(signer: T | None, config: Config, *paths: SignerPath) -> T:
+        if signer is None:
             unassigned = [path for path in paths if config.profile.key_for_signer(path) is None]
             raise OpensighubError(f"no key assigned to {', '.join(unassigned)}")
-        return verified
+        return signer
 
     @classmethod
     def from_config(
@@ -585,45 +654,48 @@ class SignerRegistry:
         signer_types: Collection[type[Signer]],
         force_overwrite: bool = False,
     ) -> Self:
-        uefi = config.uefi.verified() if config.uefi else None
-        swu = config.swu.verified() if config.swu else None
-        kernel_modules = config.kernel_modules.verified() if config.kernel_modules else None
-        hab4 = config.hab4.verified() if config.hab4 else None
-        optee_ta = config.optee_ta.verified() if config.optee_ta else None
-        rpi = config.rpi.verified() if config.rpi else None
         factories: dict[type[Signer], Callable[[], Signer]] = {
-            UefiSign: lambda: UefiSign(
-                public_objects, cls._assigned(uefi, config, SignerPath.UEFI), force_overwrite
+            UefiSign: lambda: cls._assigned(
+                UefiSign.from_config(public_objects, config.uefi, force_overwrite),
+                config,
+                SignerPath.UEFI,
             ),
-            UefiVariableSign: lambda: UefiVariableSign(
-                public_objects, cls._assigned(uefi, config, SignerPath.UEFI)
+            UefiVariableSign: lambda: cls._assigned(
+                UefiVariableSign.from_config(public_objects, config.uefi), config, SignerPath.UEFI
             ),
-            SwuSign: lambda: SwuSign(public_objects, cls._assigned(swu, config, SignerPath.SWU)),
-            LinuxModuleSign: lambda: LinuxModuleSign(
-                public_objects, cls._assigned(kernel_modules, config, SignerPath.KERNEL_MODULES)
+            SwuSign: lambda: cls._assigned(
+                SwuSign.from_config(public_objects, config.swu), config, SignerPath.SWU
             ),
-            Hab4Sign: lambda: Hab4Sign(
-                public_objects,
-                cls._assigned(hab4, config, SignerPath.HAB4_IMG_KEY, SignerPath.HAB4_CSF_KEY),
+            LinuxModuleSign: lambda: cls._assigned(
+                LinuxModuleSign.from_config(public_objects, config.kernel_modules),
+                config,
+                SignerPath.KERNEL_MODULES,
             ),
-            OpteeTaSign: lambda: OpteeTaSign(
-                public_objects, cls._assigned(optee_ta, config, SignerPath.OPTEE_TA)
+            Hab4Sign: lambda: cls._assigned(
+                Hab4Sign.from_config(public_objects, config.hab4),
+                config,
+                SignerPath.HAB4_IMG_KEY,
+                SignerPath.HAB4_CSF_KEY,
             ),
-            RpiSign: lambda: RpiSign(public_objects, cls._assigned(rpi, config, SignerPath.RPI)),
-            RpiEepromSign: lambda: RpiEepromSign(
-                public_objects, cls._assigned(rpi, config, SignerPath.RPI)
+            OpteeTaSign: lambda: cls._assigned(
+                OpteeTaSign.from_config(public_objects, config.optee_ta),
+                config,
+                SignerPath.OPTEE_TA,
+            ),
+            RpiSign: lambda: cls._assigned(
+                RpiSign.from_config(public_objects, config.rpi), config, SignerPath.RPI
+            ),
+            RpiEepromSign: lambda: cls._assigned(
+                RpiEepromSign.from_config(public_objects, config.rpi), config, SignerPath.RPI
             ),
         }
         instances: dict[type[Signer], Signer] = {}
         errors: dict[type[Signer], OpensighubError] = {}
         for signer_type in signer_types:
             try:
-                signer = factories[signer_type]()
-                signer.validate()
+                instances[signer_type] = factories[signer_type]()
             except OpensighubError as e:
                 errors[signer_type] = OpensighubError(f'Profile "{config.profile_name}": {e}')
-            else:
-                instances[signer_type] = signer
         return cls(instances, errors)
 
 
