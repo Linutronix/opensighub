@@ -17,7 +17,7 @@ from platformdirs import user_data_path
 
 from opensighub.config import Config, SigningKey
 from opensighub.signers import confirm_overwrite
-from opensighub.tools import OpenSSL
+from opensighub.tools import OpenSSL, P11Kit
 from opensighub.util import (
     KeyProperties,
     KeyType,
@@ -26,11 +26,6 @@ from opensighub.util import (
     Pkcs11Uri,
     Pkcs11UriQattr,
     Subject,
-    pkcs11_delete_key_and_cert,
-    pkcs11_delete_object,
-    pkcs11_generate_keypair,
-    pkcs11_import_object,
-    pkcs11_object_exists,
     raise_if_tool_missing,
 )
 
@@ -163,11 +158,11 @@ def setup_genkey(
     key_uri = replace(token_uri, object=key_id)
 
     try:
-        if pkcs11_object_exists(key_uri):
+        if P11Kit.object_exists(key_uri):
             logger.warning(f"Key '{key_id}' already exists, skipping generation")
         else:
             logger.info(f"Generating key on {token_uri}")
-            pkcs11_generate_keypair(token_uri, key_id, key_properties)
+            P11Kit.generate_keypair(token_uri, key_id, key_properties)
             config.add_signing_key(key_id, str(key_uri))
 
             with tempfile.TemporaryDirectory() as tmp_cert_dir:
@@ -175,7 +170,7 @@ def setup_genkey(
                 logger.info(f"Generating certificate for {key_id}")
                 OpenSSL.self_signed_cert(key_uri, Subject(common_name="opensighub"), 3650, cert_pem)
                 logger.info(f"Import certificate to {token_uri}")
-                pkcs11_import_object(token_uri, cert_pem, key_id)
+                P11Kit.import_object(token_uri, cert_pem, key_id)
 
         config.add_signing_key(key_id, str(key_uri))
         for use in use_for:
@@ -193,7 +188,7 @@ def setup_delkey(config: Config, key_id: str) -> None:
     if signing_key is None or signing_key.pkcs11_uri is None:
         raise OpensighubError(f"No signing key '{key_id}'")
     key_uri = Pkcs11Uri.try_parse(signing_key.pkcs11_uri)
-    deleted = pkcs11_delete_key_and_cert(key_uri)
+    deleted = P11Kit.delete_key_and_cert(key_uri)
     from_token = f" from {key_uri.token}" if key_uri.token else ""
     if Pkcs11ObjectType.CERT in deleted:
         logger.info(f"Certificate '{key_id}' deleted{from_token}.")
@@ -244,14 +239,14 @@ def setup_importcert(
 
     token_uri = Pkcs11Uri(token=key_uri.token, qattr=key_uri.qattr)
     cert_uri = replace(key_uri, type=Pkcs11ObjectType.CERT)
-    if pkcs11_object_exists(cert_uri):
+    if P11Kit.object_exists(cert_uri):
         confirm_overwrite(
             f"certificate for key '{key_id}' on token '{key_uri.token}'", force_overwrite
         )
-        pkcs11_delete_object(cert_uri)
+        P11Kit.delete_object(cert_uri)
         logger.debug("Previous certificate deleted")
 
-    pkcs11_import_object(token_uri, cert_path, key_id)
+    P11Kit.import_object(token_uri, cert_path, key_id)
     logger.info(f"Certificate imported for key '{key_id}'.")
 
 

@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: 0BSD
 
 export TOKEN=SoftHSM
-export GNUTLS_PIN=1234
+TOKEN_URI="pkcs11:token=${TOKEN}?pin-value=1234"
 
 function cleanup {
   rm -rf "$tmpdir"
@@ -20,13 +20,17 @@ cd "$tmpdir"
 touch ./index.txt
 echo "12345678" > ./serial
 
+function hex {
+  printf %s "$1" | od -An -tx1 | tr -d ' \n'
+}
+
 function keygen {
   local bits="${2:-4096}"
-  p11tool --login --generate-rsa --bits "$bits" --label "$1" --outfile /dev/null "pkcs11:token=${TOKEN}"
+  p11-kit generate-keypair --type rsa --bits "$bits" --label "$1" --id "$(hex "$1")" --login "$TOKEN_URI"
 }
 
 function write_cert {
-  p11tool --login --write --load-certificate "$1" --label "$2" "pkcs11:token=${TOKEN}"
+  p11-kit import-object --file "$1" --label "$2" --id "$(hex "$2")" --login "$TOKEN_URI"
 }
 
 # Generating CA key and certificate
