@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import contextlib
-import subprocess
 import tempfile
 from collections.abc import MutableMapping
 from contextlib import AbstractContextManager
@@ -11,6 +10,7 @@ from dataclasses import replace
 from multiprocessing.managers import SyncManager
 from pathlib import Path
 
+from opensighub.tools import P11Kit
 from opensighub.util import OpensighubError, Pkcs11ObjectType, Pkcs11Uri, raise_if_tool_missing
 
 
@@ -60,11 +60,10 @@ class PublicObjectCache:
         assert self.export_dir
         with self.lock:
             if str(uri) not in self.exported:
-                raise_if_tool_missing("p11tool")
+                raise_if_tool_missing("p11-kit")
                 with tempfile.NamedTemporaryFile(
                     delete=False, dir=self.export_dir.name, suffix=".pem"
                 ) as tmp_file:
-                    tmp_path = tmp_file.name
-                subprocess.check_call(["p11tool", "--export", str(uri), "--outfile", tmp_path])
-                self.exported[str(uri)] = Path(tmp_path)
+                    tmp_file.write(P11Kit.export_object(uri))
+                self.exported[str(uri)] = Path(tmp_file.name)
             return self.exported[str(uri)]
