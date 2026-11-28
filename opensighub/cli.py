@@ -19,6 +19,7 @@ import yaml
 from platformdirs import user_config_path
 
 from opensighub import setup
+from opensighub.cache import MultiprocessingCertCache
 from opensighub.config import Config
 from opensighub.debian import DebianSigningJob, DebianSigningProcessor
 from opensighub.signers import (
@@ -36,7 +37,7 @@ from opensighub.signers import (
     UefiVariableSignJob,
     confirm_yn,
 )
-from opensighub.util import MultiprocessingCertCache, OpensighubError
+from opensighub.util import OpensighubError
 
 DEFAULT_CONFIG_PATH = user_config_path("opensighub") / "config.yaml"
 

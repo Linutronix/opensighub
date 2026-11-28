@@ -18,6 +18,7 @@ from multiprocessing import Pool
 from pathlib import Path
 from typing import IO
 
+from opensighub.cache import CertCache
 from opensighub.config import (
     Hab4SigningCfg,
     LinuxModuleSigningCfg,
@@ -25,7 +26,7 @@ from opensighub.config import (
     SwuSigningCfg,
     UefiSigningCfg,
 )
-from opensighub.util import CertCache, OpensighubError, Pkcs11Uri, raise_if_tool_missing
+from opensighub.util import OpensighubError, Pkcs11Uri, raise_if_tool_missing
 
 logger = logging.getLogger("opensighub")
 
