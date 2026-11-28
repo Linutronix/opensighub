@@ -18,7 +18,8 @@ from opensighub.setup import (
     setup_genkey,
     setup_importcert,
 )
-from opensighub.util import OpensighubError
+from opensighub.tools import OpenSSL, P11Kit
+from opensighub.util import OpensighubError, Pkcs11ObjectType, Pkcs11Uri
 
 
 def test_setup_genkey_requires_softhsm_setup_first(tmp_path, monkeypatch, unit_config):
@@ -26,6 +27,56 @@ def test_setup_genkey_requires_softhsm_setup_first(tmp_path, monkeypatch, unit_c
     unit_config._source = tmp_path / "config.yaml"
     with pytest.raises(OpensighubError, match="opensighub setup softhsm"):
         setup_genkey(unit_config, "opensighub-test", KeyProperties())
+
+
+@pytest.mark.parametrize(
+    ("on_token", "generates", "error"),
+    [
+        ({"k": ["cert"]}, False, "Objects with label 'k' already exist"),
+        ({"k": ["private", "public"]}, False, "Objects with label 'k' already exist"),
+        ({"other": ["private"]}, False, "Objects with ID 'k' already exist"),
+        ({}, False, "Generated key not available under 'pkcs11:token=t;serial=1;object=k;id=%6B'"),
+        ({}, True, None),
+    ],
+)
+def test_setup_genkey_refuses_foreign_objects(
+    tmp_path, monkeypatch, unit_config, on_token, generates, error
+):
+    unit_config._source = tmp_path / "config.yaml"
+    token_uri = Pkcs11Uri(token="t", serial="1")
+    objects = dict(on_token)
+
+    def resolve(uri, login=False):
+        labels = (
+            [uri.object]
+            if uri.object
+            else [lbl for lbl in objects if uri.id == b"k" and lbl != "k"]
+        )
+        return {Pkcs11ObjectType(t): uri for lbl in labels for t in objects.get(lbl, [])}
+
+    def generate_keypair(token_uri, key_id, key_properties):
+        if generates:
+            objects[key_id] = ["private", "public"]
+
+    monkeypatch.setattr(P11Kit, "resolve_token", lambda uri: token_uri)
+    monkeypatch.setattr(P11Kit, "resolve", resolve)
+    monkeypatch.setattr(P11Kit, "generate_keypair", generate_keypair)
+    monkeypatch.setattr(OpenSSL, "self_signed_cert", lambda *args: None)
+    monkeypatch.setattr(P11Kit, "import_object", lambda *args: None)
+    if error:
+        with pytest.raises(OpensighubError, match=error):
+            setup_genkey(unit_config, "k", KeyProperties(), token="t", pin_source="/pin")
+        assert "k" not in unit_config.signing_keys
+    else:
+        setup_genkey(unit_config, "k", KeyProperties(), token="t", pin_source="/pin")
+        assert unit_config.signing_keys["k"].pkcs11_uri == "pkcs11:token=t;serial=1;object=k;id=%6B"
+
+
+def test_setup_genkey_refuses_configured_key(tmp_path, monkeypatch, unit_config):
+    unit_config._source = tmp_path / "config.yaml"
+    monkeypatch.setattr(P11Kit, "resolve_token", lambda uri: Pkcs11Uri(token="t", serial="1"))
+    with pytest.raises(OpensighubError, match="Key 'acme-2025-uefi' is already configured"):
+        setup_genkey(unit_config, "acme-2025-uefi", KeyProperties(), token="t", pin_source="/pin")
 
 
 def test_setup_delkey_unknown_key_raises(tmp_path, unit_config):
