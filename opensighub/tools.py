@@ -13,8 +13,11 @@ from pathlib import Path
 
 from opensighub.config import RawSigningCfg
 from opensighub.util import (
+    KeyProperties,
     KeyStatus,
+    KeyType,
     OpensighubError,
+    Pkcs11Object,
     Pkcs11ObjectType,
     Pkcs11Uri,
     Subject,
@@ -208,6 +211,122 @@ class OpenSSL:
             detail = e.stderr.decode().strip() if e.stderr else str(e)
             raise OpensighubError(f"{failure}: {detail}") from e
         except (OSError, subprocess.TimeoutExpired) as e:
+            raise OpensighubError(f"{failure}: {e}") from e
+        if result.stderr:
+            logger.debug(result.stderr.decode().strip())
+        return result
+
+
+class P11Kit:
+    """Wrap the p11-kit command line tool."""
+
+    @classmethod
+    def list_objects(cls, token_uri: Pkcs11Uri) -> list[Pkcs11Object]:
+        result = cls._run(["list-objects"], token_uri, f"Failed to list objects on '{token_uri}'")
+        return cls._decode_objects(result.stdout.decode())
+
+    @classmethod
+    def object_exists(cls, uri: Pkcs11Uri) -> bool:
+        assert uri.object is not None
+        return bool(cls.list_objects(uri))
+
+    @classmethod
+    def export_object(cls, uri: Pkcs11Uri) -> bytes:
+        return cls._run(["export-object"], uri, f"Failed to export object '{uri}'").stdout
+
+    @classmethod
+    def generate_keypair(cls, token_uri: Pkcs11Uri, key_id: str, key_properties: KeyProperties):
+        cls._run(
+            [
+                "generate-keypair",
+                "--label",
+                key_id,
+                "--id",
+                key_id.encode().hex(),
+                *cls._encode_key_properties(key_properties),
+            ],
+            token_uri,
+            f"Failed to generate keypair '{key_id}' on '{token_uri}'",
+            login=True,
+        )
+
+    @classmethod
+    def import_object(cls, token_uri: Pkcs11Uri, pem_file: Path, key_id: str):
+        cls._run(
+            ["import-object", f"--file={pem_file}", "--label", key_id],
+            token_uri,
+            f"Failed to import object '{key_id}' on '{token_uri}'",
+            login=True,
+        )
+
+    @classmethod
+    def delete_object(cls, uri: Pkcs11Uri) -> None:
+        cls._run(["delete-object"], uri, f"Failed to delete object '{uri}'", login=True)
+
+    @classmethod
+    def delete_key_and_cert(cls, key_uri: Pkcs11Uri) -> set[Pkcs11ObjectType]:
+        """Delete certificate, public and private key of a key if present, and return the
+        deleted types."""
+        assert key_uri.object is not None
+        order = (Pkcs11ObjectType.CERT, Pkcs11ObjectType.PUBLIC, Pkcs11ObjectType.PRIVATE)
+        present = set(order) & {
+            obj.uri.type for obj in cls.list_objects(replace(key_uri, type=None))
+        }
+        if not present:
+            raise OpensighubError(f"No objects for key '{key_uri}' found on token")
+        for obj_type in order:
+            if obj_type in present:
+                cls.delete_object(replace(key_uri, type=obj_type))
+        return present
+
+    @staticmethod
+    def _encode_key_properties(key_properties: KeyProperties) -> list[str]:
+        return [
+            "--type",
+            key_properties.key_type,
+            *(
+                ["--bits", str(key_properties.bits)]
+                if key_properties.key_type == KeyType.RSA
+                else ["--curve", str(key_properties.curve)]
+            ),
+        ]
+
+    @staticmethod
+    def _decode_objects(listing: str) -> list[Pkcs11Object]:
+        objects = []
+        attrs: dict[str, str] = {}
+        for line in [*listing.splitlines(), "Object: end"]:
+            k, sep, v = line.partition(": ")
+            if not sep:
+                continue
+            k = k.strip()
+            v = v.strip()
+            if k == "Object":
+                if "uri" in attrs:
+                    objects.append(Pkcs11Object(uri=Pkcs11Uri.try_parse(attrs.pop("uri")), **attrs))
+                attrs.clear()
+            elif k in ("uri", "key-type", "label", "id"):
+                attrs[k.replace("-", "_")] = v
+        return objects
+
+    @staticmethod
+    def _run(
+        args: Sequence[str], uri: Pkcs11Uri, failure: str, login: bool = False
+    ) -> subprocess.CompletedProcess[bytes]:
+        """Run p11-kit on uri. With login, log in with the PIN of uri if it provides one."""
+        login_args = ["--login"] if login and uri.provides_pin() else []
+        try:
+            result = subprocess.run(
+                ["p11-kit", *args, *login_args, str(uri)],
+                input=uri.pin_source_content() if login else b"",
+                capture_output=True,
+                check=True,
+                start_new_session=True,
+            )
+        except subprocess.CalledProcessError as e:
+            detail = e.stderr.decode().strip() if e.stderr else str(e)
+            raise OpensighubError(f"{failure}: {detail}") from e
+        except OSError as e:
             raise OpensighubError(f"{failure}: {e}") from e
         if result.stderr:
             logger.debug(result.stderr.decode().strip())

@@ -219,8 +219,7 @@ guide](https://p11-glue.github.io/p11-glue/p11-kit/manual/pkcs11-conf.html#confi
 | sign-file | Backs LinuxModuleSign (kernel module signing). | linux-kbuild |
 | cst (IMX Code Signing Tool) | Backs Hab4Sign (HABv4/AHAB). `hab_csf_parser` is used by integration tests. | imx-code-signing-tool |
 | OpenSSL | All backends eventually call into libssl; forwards to an HSM via the engine API (deprecated) or the newer provider API. | openssl, libssl3 |
-| GnuTLS | `p11tool` downloads public key certificates from a PKCS#11 module for use during signing. | gnutls-bin |
-| p11-kit | Default PKCS#11 module (`libp11-kit.so.0`) loaded by libp11 and pkcs11-provider; also used directly by `opensighub setup`. | libp11-kit0, p11-kit-modules |
+| p11-kit | Default PKCS#11 module (`libp11-kit.so.0`) loaded by libp11 and pkcs11-provider; the `p11-kit` command manages keys in `opensighub setup` and exports certificates for signing. | libp11-kit0, p11-kit-modules, p11-kit |
 | libp11 (OpenSC) | `libengine-pkcs11-openssl` provides the OpenSSL engine used by other backends on older toolchains. | libengine-pkcs11-openssl |
 | pkcs11-provider | Raw RSA signing (OPTEE TA, RPi) and newer sbsign/sign-file versions use OpenSSL's provider API instead of the engine API. | pkcs11-provider |
 | SoftHSM v2 | Emulates an HSM, used by `opensighub setup` and for testing. | softhsm2 |
