@@ -26,6 +26,7 @@ from opensighub.config import (
     UefiSigningCfg,
 )
 from opensighub.publicobjects import PublicObjectCache
+from opensighub.tools import OpenSSL
 from opensighub.util import OpensighubError, Pkcs11Uri, raise_if_tool_missing
 
 logger = logging.getLogger("opensighub")
@@ -526,76 +527,14 @@ class RawSign:
             raise OpensighubError("signing requires 'hash' configured")
         raise_if_tool_missing("openssl")
 
-    def pkeyopt_args(self) -> list[str]:
-        cfg = self.config
-        assert cfg.alg_hash is not None
-        args = [
-            "-pkeyopt",
-            "digest:" + cfg.alg_hash,
-            "-pkeyopt",
-            "rsa_padding_mode:" + cfg.padding,
-        ]
-        if cfg.padding == "pss":
-            assert cfg.salt_len is not None
-            mgf1 = cfg.mgf1_md or cfg.alg_hash
-            args += [
-                "-pkeyopt",
-                "rsa_pss_saltlen:" + cfg.salt_len,
-                "-pkeyopt",
-                "rsa_mgf1_md:" + mgf1,
-            ]
-        return args
-
     def sign_digest(self, digest: Path, signed_digest: Path) -> None:
-        """
-        Basic raw-signature: digest (raw bytes) -> signed_digest
-        using openssl pkeyutl + pkcs11.
-        """
-        assert self.config.key.pkcs11_uri is not None
-        key_uri = Pkcs11Uri.try_parse(self.config.key.pkcs11_uri)
-
-        cmd = (
-            [
-                "openssl",
-                "pkeyutl",
-                "-engine",
-                "pkcs11",
-                "-keyform",
-                "engine",
-                "-sign",
-                "-inkey",
-                str(key_uri),
-            ]
-            + self.pkeyopt_args()
-            + [
-                "-in",
-                str(digest),
-                "-out",
-                str(signed_digest),
-            ]
-        )
         logger.info("sign raw digest %s", digest)
-        logger.debug("%s", " ".join([str(arg) for arg in cmd]))
-        subprocess.run(cmd, check=True)
+        OpenSSL.sign_digest(self.config, digest, signed_digest)
 
     def digest(self, artifact: Path, digest: Path):
-        """
-        Basic digest calculation: artifact (raw bytes) -> digest
-        using openssl dgst.
-        """
         assert self.config.alg_hash is not None
-        cmd = [
-            "openssl",
-            "dgst",
-            "-" + self.config.alg_hash,
-            "-binary",
-            "-out",
-            str(digest),
-            str(artifact),
-        ]
         logger.info("Digest raw binary %s", artifact)
-        logger.debug("%s", " ".join([str(arg) for arg in cmd]))
-        subprocess.check_call(cmd)
+        OpenSSL.digest(self.config.alg_hash, artifact, digest)
 
 
 class OpteeTaSign(RawSign):

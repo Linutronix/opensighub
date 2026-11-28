@@ -17,6 +17,7 @@ from platformdirs import user_data_path
 
 from opensighub.config import Config, SigningKey
 from opensighub.signers import confirm_overwrite
+from opensighub.tools import OpenSSL
 from opensighub.util import (
     KeyProperties,
     KeyType,
@@ -25,17 +26,12 @@ from opensighub.util import (
     Pkcs11Uri,
     Pkcs11UriQattr,
     Subject,
-    key_status,
     pkcs11_delete_key_and_cert,
     pkcs11_delete_object,
     pkcs11_generate_keypair,
     pkcs11_import_object,
     pkcs11_object_exists,
-    pkcs11_pubkey_hash,
     raise_if_tool_missing,
-    x509_cert_pubkey_hash,
-    x509_generate_csr,
-    x509_generate_self_signed_cert,
 )
 
 logger = logging.getLogger("opensighub")
@@ -177,7 +173,7 @@ def setup_genkey(
             with tempfile.TemporaryDirectory() as tmp_cert_dir:
                 cert_pem = Path(tmp_cert_dir) / f"{key_id}.pem"
                 logger.info(f"Generating certificate for {key_id}")
-                x509_generate_self_signed_cert(token, key_id, pin_source, cert_pem)
+                OpenSSL.self_signed_cert(key_uri, Subject(common_name="opensighub"), 3650, cert_pem)
                 logger.info(f"Import certificate to {token_uri}")
                 pkcs11_import_object(token_uri, cert_pem, key_id)
 
@@ -219,14 +215,14 @@ def setup_importcert(
 
     if not cert_path.exists():
         raise OpensighubError(f"Certificate file '{cert_path}' not found")
-    cert_hash = x509_cert_pubkey_hash(cert_path)
+    cert_hash = OpenSSL.cert_pubkey_hash(cert_path)
 
     if key_id is not None:
         signing_key = config.signing_keys.get(key_id)
         if signing_key is None or signing_key.pkcs11_uri is None:
             raise OpensighubError(f"Signing key '{key_id}' not configured")
         key_uri = Pkcs11Uri.try_parse(signing_key.pkcs11_uri)
-        if pkcs11_pubkey_hash(key_uri) != cert_hash:
+        if OpenSSL.pubkey_hash(key_uri) != cert_hash:
             raise OpensighubError(
                 f"Certificate '{cert_path}' does not match the public key of '{key_id}'"
             )
@@ -296,7 +292,7 @@ def generate_csr(
     csr_path.parent.mkdir(parents=True, exist_ok=True)
 
     logger.info(f"Generating CSR for key '{key_id}' at {csr_path}")
-    x509_generate_csr(signing_key.pkcs11_uri, subject, csr_path, purpose)
+    OpenSSL.generate_csr(signing_key.pkcs11_uri, subject, csr_path, purpose)
 
 
 def _key_uri(key: SigningKey) -> str:
@@ -311,7 +307,7 @@ def _key_pubkey_hash(key: SigningKey) -> str:
     except ValueError:
         return ""
     try:
-        return pkcs11_pubkey_hash(uri)
+        return OpenSSL.pubkey_hash(uri)
     except OpensighubError:
         return ""
 
@@ -323,7 +319,7 @@ _PARALLELIZABLE_COLUMNS: frozenset[KeyInfoColumn] = frozenset(
 KEY_INFO_COLUMNS: dict[str, Callable[[str, SigningKey], str]] = {
     KeyInfoColumn.KEYID: lambda key_id, _: key_id,
     KeyInfoColumn.URI: lambda _, key: _key_uri(key),
-    KeyInfoColumn.STATUS: lambda _, key: key_status(key.pkcs11_uri),
+    KeyInfoColumn.STATUS: lambda _, key: OpenSSL.key_status(key.pkcs11_uri),
     KeyInfoColumn.PUBKEY_HASH: lambda _, key: _key_pubkey_hash(key),
 }
 
