@@ -3,22 +3,22 @@
 # SPDX-License-Identifier: 0BSD
 
 import subprocess
-from pathlib import Path
 
 import pytest
 
 from opensighub.cli import UefiVarSignCmd, sign_main
-from opensighub.config import Hab4SigningCfg, RawSigningCfg
+from opensighub.config import Config, Hab4SigningCfg, RawSigningCfg
 from opensighub.publicobjects import PublicObjectCache
 from opensighub.signers import (
     Hab4Sign,
-    Hab4SignJob,
     LinuxModuleSign,
     OpteeTaSign,
-    RawSignJob,
     RpiEepromSign,
     RpiSign,
+    SignerRegistry,
+    SigningPool,
     SwuSign,
+    SwuSignJob,
     UefiSign,
     UefiVariableSign,
     UefiVariableSignJob,
@@ -108,25 +108,21 @@ def test_hab4_sign(softhsm_shared, integration_config, sample_hab4csf_file, samp
     )
 
 
-def test_hab4_sign_preflight_requires_complete_config():
-    job = Hab4SignJob(
-        csf_txt_in_path=Path("in.txt"), csf_bin_out_path=Path("out.bin"), auth_data_prefix=Path("/")
-    )
+def test_hab4_sign_validate_requires_complete_config():
     with PublicObjectCache() as cc:
         hab4_signer = Hab4Sign(cc, Hab4SigningCfg())
         with pytest.raises(OpensighubError, match="img_key, csf_key, and srk_index"):
-            hab4_signer.preflight(job)
+            hab4_signer.validate()
 
 
 def test_raw_sign_errors(unit_config, tmp_path):
-    job = RawSignJob(artifact=Path("in.bin"), signed_artifact=Path("out.bin"))
     key = unit_config.signing_keys["acme-2025-ta-root"]
     artifact = tmp_path / "in.bin"
     artifact.write_bytes(b"abc")
     with PublicObjectCache() as cc:
         raw_signer = RpiSign(cc, RawSigningCfg(key=key))
         with pytest.raises(OpensighubError, match="'hash' configured"):
-            raw_signer.preflight(job)
+            raw_signer.validate()
         raw_signer = RpiSign(cc, RawSigningCfg(key=key, alg_hash="nohash"))
         with pytest.raises(OpensighubError, match="Unsupported hash 'nohash'"):
             raw_signer.digest(artifact, tmp_path / "in.dig")
@@ -277,3 +273,11 @@ def test_swu_sign(softhsm_shared, integration_config, swu_file, tmp_path):
         swu_signer = SwuSign(cc, integration_config.swu)
         swu_signer.sign(swu_file, sig_dest)
         assert sig_dest.is_file()
+
+
+def test_signing_pool_raises_error_of_unready_signer(tmp_path):
+    with PublicObjectCache() as cc:
+        registry = SignerRegistry.from_config(Config.from_dict({}), cc, [SwuSign])
+        job = SwuSignJob(tmp_path / "in.swu", tmp_path / "out.swu")
+        with pytest.raises(OpensighubError, match="swu not configured"):
+            SigningPool(registry, 1).sign([job])
