@@ -13,13 +13,14 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from multiprocessing import Pool
 from pathlib import Path
-from typing import IO
+from typing import IO, ClassVar, Protocol, Self, TypeVar
 
 from opensighub.config import (
+    Config,
     Hab4SigningCfg,
     LinuxModuleSigningCfg,
     RawSigningCfg,
@@ -55,130 +56,13 @@ def confirm_overwrite(path: Path | str, force_overwrite: bool) -> None:
     )
 
 
-@dataclass
-class SwuSignJob:
-    artifact: Path
-    signed_artifact: Path
-
-    def preflight(self, registry: "SignerRegistry") -> None:
-        registry.get_swu_signer().preflight(self)
-
-    def sign(self, registry: "SignerRegistry") -> None:
-        registry.get_swu_signer().sign(self.artifact, self.signed_artifact)
+class Signer(Protocol):
+    def validate(self) -> None:
+        """Validate system and configuration early."""
 
 
-@dataclass
-class UefiSignJob:
-    artifact: Path
-    signed_artifact: Path
-    detached: bool = True
-
-    def preflight(self, registry: "SignerRegistry") -> None:
-        registry.get_uefi_signer().preflight(self)
-
-    def sign(self, registry: "SignerRegistry") -> None:
-        registry.get_uefi_signer().sign(self.artifact, self.signed_artifact, self.detached)
-
-
-@dataclass
-class UefiVariableSignJob:
-    variable_name: str
-    artifact: Path
-    signed_artifact: Path
-
-    def preflight(self, registry: "SignerRegistry") -> None:
-        registry.get_uefi_variable_signer().preflight(self)
-
-    def sign(self, registry: "SignerRegistry") -> None:
-        registry.get_uefi_variable_signer().sign(
-            self.artifact, self.signed_artifact, self.variable_name
-        )
-
-
-@dataclass
-class LinuxModuleSignJob:
-    artifact: Path
-    signed_artifact: Path
-    detached: bool = True
-
-    def preflight(self, registry: "SignerRegistry") -> None:
-        registry.get_linux_module_signer().preflight(self)
-
-    def sign(self, registry: "SignerRegistry") -> None:
-        registry.get_linux_module_signer().sign(self.artifact, self.signed_artifact, self.detached)
-
-
-@dataclass
-class Hab4SignJob:
-    csf_txt_in_path: Path
-    csf_bin_out_path: Path
-    auth_data_prefix: Path
-
-    def preflight(self, registry: "SignerRegistry") -> None:
-        registry.get_hab4_signer().preflight(self)
-
-    def sign(self, registry: "SignerRegistry") -> None:
-        registry.get_hab4_signer().sign(
-            self.csf_txt_in_path, self.csf_bin_out_path, self.auth_data_prefix
-        )
-
-
-@dataclass
-class RawSignJob:
-    artifact: Path
-    signed_artifact: Path
-
-
-@dataclass
-class OpteeTaSignJob(RawSignJob):
-    ta_type: str
-    ta_ver: int | None
-
-    def preflight(self, registry: "SignerRegistry") -> None:
-        registry.get_optee_ta_signer().preflight(self)
-
-    def sign(self, registry: "SignerRegistry") -> None:
-        registry.get_optee_ta_signer().sign(self.artifact, self.signed_artifact, self.ta_ver)
-
-
-@dataclass
-class RpiSignJob(RawSignJob):
-    artifact: Path
-    signed_artifact: Path
-
-    def preflight(self, registry: "SignerRegistry") -> None:
-        registry.get_rpi_signer().preflight(self)
-
-    def sign(self, registry: "SignerRegistry") -> None:
-        registry.get_rpi_signer().sign(self.artifact, self.signed_artifact)
-
-
-@dataclass
-class RpiEepromSignJob(RawSignJob):
-    artifact: Path
-    signed_artifact: Path
-    version: int | None = None
-    keynum: int | None = None
-
-    def preflight(self, registry: "SignerRegistry") -> None:
-        registry.get_rpi_eeprom_signer().preflight(self)
-
-    def sign(self, registry: "SignerRegistry") -> None:
-        registry.get_rpi_eeprom_signer().sign(
-            self.artifact, self.signed_artifact, self.version, self.keynum
-        )
-
-
-Job = (
-    UefiSignJob
-    | UefiVariableSignJob
-    | LinuxModuleSignJob
-    | Hab4SignJob
-    | RpiSignJob
-    | RpiEepromSignJob
-    | OpteeTaSignJob
-    | SwuSignJob
-)
+S = TypeVar("S", bound=Signer)
+T = TypeVar("T")
 
 
 class UefiSign:
@@ -192,8 +76,10 @@ class UefiSign:
         self.config = config
         self.force_overwrite = force_overwrite
 
-    def preflight(self, job: UefiSignJob) -> None:
+    def validate(self) -> None:
         raise_if_tool_missing("sbsign")
+
+    def validate_job(self, job: "UefiSignJob") -> None:
         if job.artifact.resolve() == job.signed_artifact.resolve():
             if job.detached:
                 print(
@@ -238,8 +124,10 @@ class SwuSign:
         self.public_objects: PublicObjectCache = public_objects
         self.config = config
 
-    def preflight(self, job: SwuSignJob) -> None:
+    def validate(self) -> None:
         raise_if_tool_missing("swugenerator")
+
+    def validate_job(self, job: "SwuSignJob") -> None:
         if job.artifact.resolve() == job.signed_artifact.resolve():
             raise OpensighubError(
                 f"swusign cannot sign {job.signed_artifact} in place. Pass a different --output."
@@ -277,7 +165,7 @@ class UefiVariableSign:
         self.public_objects: PublicObjectCache = public_objects
         self.config = config
 
-    def preflight(self, job: UefiVariableSignJob) -> None:
+    def validate(self) -> None:
         raise_if_tool_missing("sbvarsign")
 
     def sign(self, artifact: Path, signed_artifact: Path, variable_name: str):
@@ -334,7 +222,7 @@ class LinuxModuleSign:
         self.public_objects: PublicObjectCache = public_objects
         self.config = config
 
-    def preflight(self, job: LinuxModuleSignJob) -> None:
+    def validate(self) -> None:
         raise_if_tool_missing("sign-file")
 
     def sign(self, artifact: Path, signed_artifact: Path, detached: bool = True):
@@ -376,7 +264,7 @@ class Hab4Sign:
         self.public_objects: PublicObjectCache = public_objects
         self.config = config
 
-    def preflight(self, job: Hab4SignJob) -> None:
+    def validate(self) -> None:
         if (
             self.config.img_key is None
             or self.config.csf_key is None
@@ -523,7 +411,7 @@ class RawSign:
         self.public_objects: PublicObjectCache = public_objects
         self.config = config
 
-    def preflight(self, job: RawSignJob) -> None:
+    def validate(self) -> None:
         if self.config.alg_hash is None:
             raise OpensighubError("signing requires 'hash' configured")
         raise_if_tool_missing("openssl")
@@ -544,8 +432,8 @@ class RawSign:
 
 
 class OpteeTaSign(RawSign):
-    def preflight(self, job: RawSignJob) -> None:
-        super().preflight(job)
+    def validate(self) -> None:
+        super().validate()
         raise_if_tool_missing("sign_encrypt.py")
 
     def sign(self, artifact: Path, signed_artifact: Path, ta_ver: int | None) -> None:
@@ -630,8 +518,8 @@ class RpiSign(RawSign):
 
 
 class RpiEepromSign(RawSign):
-    def preflight(self, job: RawSignJob) -> None:
-        super().preflight(job)
+    def validate(self) -> None:
+        super().validate()
         raise_if_tool_missing("rpi-sign-bootcode")
 
     def sign(
@@ -671,75 +559,207 @@ class RpiEepromSign(RawSign):
 
 
 class SignerRegistry:
-    """Gives each job typed access to exactly the signer it needs. Each job's
-    sign()/preflight() takes the registry and calls its own get_xxx_signer(),
-    so no lookup anywhere needs to narrow or cast a signer's type."""
-
     def __init__(
         self,
-        uefi_signer: UefiSign | None,
-        uefi_variable_signer: UefiVariableSign | None,
-        swu_signer: SwuSign | None,
-        linux_module_signer: LinuxModuleSign | None,
-        hab4_signer: Hab4Sign | None,
-        optee_ta_signer: OpteeTaSign | None,
-        rpi_signer: RpiSign | None,
-        rpi_eeprom_signer: RpiEepromSign | None,
+        instances: dict[type[Signer], Signer],
+        errors: dict[type[Signer], OpensighubError],
     ):
-        self._uefi_signer = uefi_signer
-        self._uefi_variable_signer = uefi_variable_signer
-        self._swu_signer = swu_signer
-        self._linux_module_signer = linux_module_signer
-        self._hab4_signer = hab4_signer
-        self._optee_ta_signer = optee_ta_signer
-        self._rpi_signer = rpi_signer
-        self._rpi_eeprom_signer = rpi_eeprom_signer
+        self.instances = instances
+        self.errors = errors
 
-    def get_uefi_signer(self) -> UefiSign:
-        if self._uefi_signer is None:
-            raise ValueError("UEFI signer not configured")
-        return self._uefi_signer
+    def get_instance(self, cls: type[S]) -> S:
+        instance = self.instances[cls]
+        assert isinstance(instance, cls)
+        return instance
 
-    def get_uefi_variable_signer(self) -> UefiVariableSign:
-        if self._uefi_variable_signer is None:
-            raise ValueError("UEFI signer not configured")
-        return self._uefi_variable_signer
+    def validate(self, job: "Job") -> None:
+        job.validate(self)
 
-    def get_swu_signer(self) -> SwuSign:
-        if self._swu_signer is None:
-            raise ValueError("SWU signer not configured")
-        return self._swu_signer
-
-    def get_linux_module_signer(self) -> LinuxModuleSign:
-        if self._linux_module_signer is None:
-            raise ValueError("Linux module signer not configured")
-        return self._linux_module_signer
-
-    def get_hab4_signer(self) -> Hab4Sign:
-        if self._hab4_signer is None:
-            raise ValueError("HAB4 signer not configured")
-        return self._hab4_signer
-
-    def get_optee_ta_signer(self) -> OpteeTaSign:
-        if self._optee_ta_signer is None:
-            raise ValueError("OPTEE TA signer not configured")
-        return self._optee_ta_signer
-
-    def get_rpi_signer(self) -> RpiSign:
-        if self._rpi_signer is None:
-            raise ValueError("RPI signer not configured")
-        return self._rpi_signer
-
-    def get_rpi_eeprom_signer(self) -> RpiEepromSign:
-        if self._rpi_eeprom_signer is None:
-            raise ValueError("RPI EEPROM signer not configured")
-        return self._rpi_eeprom_signer
-
-    def preflight(self, job: Job) -> None:
-        job.preflight(self)
-
-    def sign(self, job: Job) -> None:
+    def sign(self, job: "Job") -> None:
         job.sign(self)
+
+    @staticmethod
+    def _configured(section: T | None, name: str) -> T:
+        if section is None:
+            raise OpensighubError(f"{name} not configured")
+        return section
+
+    @classmethod
+    def from_config(
+        cls,
+        config: Config,
+        public_objects: PublicObjectCache,
+        signer_types: Collection[type[Signer]],
+        force_overwrite: bool = False,
+    ) -> Self:
+        factories: dict[type[Signer], Callable[[], Signer]] = {
+            UefiSign: lambda: UefiSign(
+                public_objects, cls._configured(config.uefi, "uefi"), force_overwrite
+            ),
+            UefiVariableSign: lambda: UefiVariableSign(
+                public_objects, cls._configured(config.uefi, "uefi")
+            ),
+            SwuSign: lambda: SwuSign(public_objects, cls._configured(config.swu, "swu")),
+            LinuxModuleSign: lambda: LinuxModuleSign(
+                public_objects, cls._configured(config.kernel_modules, "kernel_modules")
+            ),
+            Hab4Sign: lambda: Hab4Sign(public_objects, cls._configured(config.hab4, "hab4")),
+            OpteeTaSign: lambda: OpteeTaSign(
+                public_objects, cls._configured(config.optee_ta, "optee_ta")
+            ),
+            RpiSign: lambda: RpiSign(public_objects, cls._configured(config.rpi, "rpi")),
+            RpiEepromSign: lambda: RpiEepromSign(
+                public_objects, cls._configured(config.rpi, "rpi")
+            ),
+        }
+        instances: dict[type[Signer], Signer] = {}
+        errors: dict[type[Signer], OpensighubError] = {}
+        for signer_type in signer_types:
+            try:
+                signer = factories[signer_type]()
+                signer.validate()
+            except OpensighubError as e:
+                errors[signer_type] = e
+            else:
+                instances[signer_type] = signer
+        return cls(instances, errors)
+
+
+class SignJob:
+    signer_type: ClassVar[type[Signer]]
+
+    def validate(self, registry: SignerRegistry) -> None:
+        """Validate parameters and artifacts per job."""
+
+
+@dataclass
+class SwuSignJob(SignJob):
+    signer_type = SwuSign
+
+    artifact: Path
+    signed_artifact: Path
+
+    def validate(self, registry: SignerRegistry) -> None:
+        registry.get_instance(self.signer_type).validate_job(self)
+
+    def sign(self, registry: SignerRegistry) -> None:
+        registry.get_instance(self.signer_type).sign(self.artifact, self.signed_artifact)
+
+
+@dataclass
+class UefiSignJob(SignJob):
+    signer_type = UefiSign
+
+    artifact: Path
+    signed_artifact: Path
+    detached: bool = True
+
+    def validate(self, registry: SignerRegistry) -> None:
+        registry.get_instance(self.signer_type).validate_job(self)
+
+    def sign(self, registry: SignerRegistry) -> None:
+        registry.get_instance(self.signer_type).sign(
+            self.artifact, self.signed_artifact, self.detached
+        )
+
+
+@dataclass
+class UefiVariableSignJob(SignJob):
+    signer_type = UefiVariableSign
+
+    variable_name: str
+    artifact: Path
+    signed_artifact: Path
+
+    def sign(self, registry: SignerRegistry) -> None:
+        registry.get_instance(self.signer_type).sign(
+            self.artifact, self.signed_artifact, self.variable_name
+        )
+
+
+@dataclass
+class LinuxModuleSignJob(SignJob):
+    signer_type = LinuxModuleSign
+
+    artifact: Path
+    signed_artifact: Path
+    detached: bool = True
+
+    def sign(self, registry: SignerRegistry) -> None:
+        registry.get_instance(self.signer_type).sign(
+            self.artifact, self.signed_artifact, self.detached
+        )
+
+
+@dataclass
+class Hab4SignJob(SignJob):
+    signer_type = Hab4Sign
+
+    csf_txt_in_path: Path
+    csf_bin_out_path: Path
+    auth_data_prefix: Path
+
+    def sign(self, registry: SignerRegistry) -> None:
+        registry.get_instance(self.signer_type).sign(
+            self.csf_txt_in_path, self.csf_bin_out_path, self.auth_data_prefix
+        )
+
+
+@dataclass
+class RawSignJob(SignJob):
+    artifact: Path
+    signed_artifact: Path
+
+
+@dataclass
+class OpteeTaSignJob(RawSignJob):
+    signer_type = OpteeTaSign
+
+    ta_type: str
+    ta_ver: int | None
+
+    def sign(self, registry: SignerRegistry) -> None:
+        registry.get_instance(self.signer_type).sign(
+            self.artifact, self.signed_artifact, self.ta_ver
+        )
+
+
+@dataclass
+class RpiSignJob(RawSignJob):
+    signer_type = RpiSign
+
+    artifact: Path
+    signed_artifact: Path
+
+    def sign(self, registry: SignerRegistry) -> None:
+        registry.get_instance(self.signer_type).sign(self.artifact, self.signed_artifact)
+
+
+@dataclass
+class RpiEepromSignJob(RawSignJob):
+    signer_type = RpiEepromSign
+
+    artifact: Path
+    signed_artifact: Path
+    version: int | None = None
+    keynum: int | None = None
+
+    def sign(self, registry: SignerRegistry) -> None:
+        registry.get_instance(self.signer_type).sign(
+            self.artifact, self.signed_artifact, self.version, self.keynum
+        )
+
+
+Job = (
+    UefiSignJob
+    | UefiVariableSignJob
+    | LinuxModuleSignJob
+    | Hab4SignJob
+    | RpiSignJob
+    | RpiEepromSignJob
+    | OpteeTaSignJob
+    | SwuSignJob
+)
 
 
 def _worker_init() -> None:
@@ -748,32 +768,15 @@ def _worker_init() -> None:
 
 
 class SigningPool:
-    def __init__(
-        self,
-        uefi_signer: UefiSign | None,
-        uefi_variable_signer: UefiVariableSign | None,
-        swu_signer: SwuSign | None,
-        linux_module_signer: LinuxModuleSign | None,
-        hab4_signer: Hab4Sign | None,
-        optee_ta_signer: OpteeTaSign | None,
-        rpi_signer: RpiSign | None,
-        rpi_eeprom_signer: RpiEepromSign | None,
-        parallel: int,
-    ):
-        self.registry = SignerRegistry(
-            uefi_signer,
-            uefi_variable_signer,
-            swu_signer,
-            linux_module_signer,
-            hab4_signer,
-            optee_ta_signer,
-            rpi_signer,
-            rpi_eeprom_signer,
-        )
+    def __init__(self, registry: SignerRegistry, parallel: int):
+        self.registry = registry
         self.parallel = parallel
 
     def sign(self, jobs: Sequence[Job]):
+        for signer_type in dict.fromkeys(job.signer_type for job in jobs):
+            if error := self.registry.errors.get(signer_type):
+                raise error
         for job in jobs:
-            self.registry.preflight(job)
+            self.registry.validate(job)
         with Pool(self.parallel, _worker_init) as p:
             p.map(self.registry.sign, jobs)

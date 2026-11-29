@@ -28,6 +28,7 @@ from opensighub.signers import (
     OpteeTaSign,
     RpiEepromSign,
     RpiSign,
+    SignerRegistry,
     SigningPool,
     SwuSign,
     SwuSignJob,
@@ -149,19 +150,13 @@ class DebSignCmd(SigningBaseCmd):
             self.sbuild_args,
             self.assume_yes,
         )
-        worker = SigningPool(
-            UefiSign(public_objects, config.uefi, self.assume_yes) if config.uefi else None,
-            None,  # UefiVariableSign
-            None,  # SwuSign
-            LinuxModuleSign(public_objects, config.kernel_modules)
-            if config.kernel_modules
-            else None,
-            Hab4Sign(public_objects, config.hab4) if config.hab4 else None,
-            OpteeTaSign(public_objects, config.optee_ta) if config.optee_ta else None,
-            RpiSign(public_objects, config.rpi) if config.rpi else None,
-            RpiEepromSign(public_objects, config.rpi) if config.rpi else None,
-            parallel=self.parallel,
+        registry = SignerRegistry.from_config(
+            config,
+            public_objects,
+            [UefiSign, LinuxModuleSign, Hab4Sign, OpteeTaSign, RpiSign, RpiEepromSign],
+            self.assume_yes,
         )
+        worker = SigningPool(registry, self.parallel)
 
         def process():
             for job in self.jobs:
@@ -179,15 +174,7 @@ class UefiVarSignCmd(SigningBaseCmd):
         self, config: Config, public_objects: PublicObjectCache
     ) -> Callable[[], None]:
         pool = SigningPool(
-            None,  # uefi_signer
-            UefiVariableSign(public_objects, config.uefi) if config.uefi else None,
-            None,  # swu_signer
-            None,  # linux_module_signer
-            None,  # hab4_signer
-            None,  # optee_ta_signer
-            None,  # rpi_signer
-            None,  # rpi_eeprom_signer
-            parallel=self.parallel,
+            SignerRegistry.from_config(config, public_objects, [UefiVariableSign]), self.parallel
         )
 
         def process():
@@ -204,15 +191,7 @@ class SwuSignCmd(SigningBaseCmd):
         self, config: Config, public_objects: PublicObjectCache
     ) -> Callable[[], None]:
         pool = SigningPool(
-            None,  # uefi_signer
-            None,  # UefiVariableSign
-            SwuSign(public_objects, config.swu) if config.swu else None,
-            None,  # linux_module_signer
-            None,  # hab4_signer
-            None,  # optee_ta_signer
-            None,  # rpi_signer
-            None,  # rpi_eeprom_signer
-            parallel=self.parallel,
+            SignerRegistry.from_config(config, public_objects, [SwuSign]), self.parallel
         )
 
         def process():
@@ -229,15 +208,8 @@ class EfiBinarySignCmd(SigningBaseCmd):
         self, config: Config, public_objects: PublicObjectCache
     ) -> Callable[[], None]:
         pool = SigningPool(
-            UefiSign(public_objects, config.uefi, self.assume_yes) if config.uefi else None,
-            None,  # uefi_variable_signer
-            None,  # swu_signer
-            None,  # linux_module_signer
-            None,  # hab4_signer
-            None,  # optee_ta_signer
-            None,  # rpi_signer
-            None,  # rpi_eeprom_signer
-            parallel=self.parallel,
+            SignerRegistry.from_config(config, public_objects, [UefiSign], self.assume_yes),
+            self.parallel,
         )
 
         def process():
