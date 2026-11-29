@@ -291,6 +291,13 @@ class ImportCertCmd(BaseCmd):
 
 
 @dataclass
+class ExportCertCmd(BaseCmd):
+    key_id: str
+    chain: bool
+    outfile: Path | None
+
+
+@dataclass
 class ListKeysCmd(BaseCmd):
     key_id: str | None
     columns: list[setup.KeyInfoColumn]
@@ -315,6 +322,7 @@ SetupCmd = (
     | AssignCmd
     | UnassignCmd
     | ImportCertCmd
+    | ExportCertCmd
     | ListKeysCmd
     | ListProfilesCmd
     | CsrCmd
@@ -761,6 +769,22 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
         help="ID of the associated signing key in configuration. If omitted, a key is matched automatically "
         "by comparing public key hashes.",
     )
+    exportcert_parser = setup_sub_parsers.add_parser(
+        "exportcert",
+        help="Export the certificate of a signing key.",
+        description="Write the PEM certificate of a signing key and optionally all issuers to stdout or a file.",
+    )
+    exportcert_key_id_arg = exportcert_parser.add_argument(
+        "key_id", type=_key_id, help="ID of the key in config.yaml's signing-keys section."
+    )
+    exportcert_parser.add_argument(
+        "--chain",
+        action="store_true",
+        help="Append the certificates of all issuers, in order leaf, intermediates, root as concatenated PEM blocks.",
+    )
+    exportcert_parser.add_argument(
+        "-o", "--outfile", type=Path, help="File to write to instead of stdout."
+    )
     listkeys_parser = setup_sub_parsers.add_parser(
         "listkeys",
         help="List information about configured signing keys.",
@@ -820,6 +844,7 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
         assign_key_id_arg.complete = _LISTKEYS_KEY_ID_COMPLETE  # type: ignore[attr-defined]
         importcert_key_id_arg.complete = _LISTKEYS_KEY_ID_COMPLETE  # type: ignore[attr-defined]
         genkey_issuer_arg.complete = _LISTKEYS_KEY_ID_COMPLETE  # type: ignore[attr-defined]
+        exportcert_key_id_arg.complete = _LISTKEYS_KEY_ID_COMPLETE  # type: ignore[attr-defined]
         for profile_arg in profile_args:
             profile_arg.complete = _PROFILE_COMPLETE  # type: ignore[attr-defined]
 
@@ -892,6 +917,15 @@ def parse_args(arg_list: list[str] | None = None) -> SigningCmd | SetupCmd:
             output=Path(args.output),
             key_id=args.key_id,
             cert_path=args.cert_path,
+            assume_yes=args.yes,
+        )
+    if args.command == "setup" and args.setup_command == "exportcert":
+        return ExportCertCmd(
+            config_path=Path(args.config),
+            output=Path(args.output),
+            key_id=args.key_id,
+            chain=args.chain,
+            outfile=args.outfile,
             assume_yes=args.yes,
         )
     if args.command == "setup" and args.setup_command == "listkeys":
@@ -1026,6 +1060,14 @@ def run_setup(run_config: SetupCmd) -> None:
             run_config.config,
             run_config.cert_path,
             run_config.key_id,
+            run_config.assume_yes,
+        )
+    elif isinstance(run_config, ExportCertCmd):
+        setup.setup_exportcert(
+            run_config.config,
+            run_config.key_id,
+            run_config.chain,
+            run_config.outfile,
             run_config.assume_yes,
         )
     elif isinstance(run_config, ListKeysCmd):

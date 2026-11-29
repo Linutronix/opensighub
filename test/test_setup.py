@@ -23,6 +23,7 @@ from opensighub.setup import (
     get_key_info,
     setup_assign,
     setup_delkey,
+    setup_exportcert,
     setup_genkey,
     setup_importcert,
     setup_unassign,
@@ -575,3 +576,30 @@ def test_setup_genkey_unknown_issuer_raises(tmp_path, unit_config):
     unit_config._source = tmp_path / "config.yaml"
     with pytest.raises(OpensighubError, match="Unknown issuer key 'nope'"):
         setup_genkey(unit_config, "k", KeyProperties(), token="SoftHSM", issuer="nope")
+
+
+@pytest.mark.integration
+def test_setup_exportcert_chain(softhsm, unit_config, tmp_path, sample_pin_file, capsys):
+    unit_config._source = tmp_path / "config.yaml"
+    _setup_genkey_ec(
+        unit_config, "test-root", sample_pin_file, basic_constraints=BasicConstraints(ca=True)
+    )
+    _setup_genkey_ec(
+        unit_config,
+        "test-int",
+        sample_pin_file,
+        issuer="test-root",
+        basic_constraints=BasicConstraints(ca=True),
+    )
+    _setup_genkey_ec(unit_config, "test-leaf", sample_pin_file, issuer="test-int")
+
+    chain = tmp_path / "chain.pem"
+    setup_exportcert(unit_config, "test-leaf", chain=True, outfile=chain)
+    pem = chain.read_text()
+    assert pem.count("BEGIN CERTIFICATE") == 3
+    assert X509Info.from_file(chain).subject == "/CN=test-leaf"
+
+    setup_exportcert(unit_config, "test-root")
+    root_pem = capsys.readouterr().out
+    assert root_pem.count("BEGIN CERTIFICATE") == 1
+    assert pem.endswith(root_pem)
