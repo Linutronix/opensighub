@@ -5,6 +5,7 @@
 import logging
 import os
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -401,6 +402,31 @@ def setup_importcert(
 
     P11Kit.import_object(token_uri, cert_path, key_id, key[Pkcs11ObjectType.PUBLIC].uri.id)
     logger.info(f"Certificate imported for key '{key_id}'.")
+
+
+def setup_exportcert(
+    config: Config,
+    key_id: str,
+    chain: bool = False,
+    outfile: Path | None = None,
+    force_overwrite: bool = False,
+) -> None:
+    raise_if_tool_missing("p11-kit")
+    if key_id not in config.signing_keys:
+        raise OpensighubError(f"Signing key '{key_id}' not configured")
+    key = config.signing_keys[key_id]
+    with PublicObjectCache() as certs:
+        pem = "".join(
+            certs.certificate(k.pkcs11_uri).read_text()
+            for k in [key, *key.ancestors()][: None if chain else 1]
+        )
+    if outfile is None:
+        sys.stdout.write(pem)
+        return
+    if outfile.exists():
+        confirm_overwrite(outfile, force_overwrite)
+    outfile.write_text(pem)
+    logger.info(f"Certificate{' chain' if chain else ''} of '{key_id}' written to {outfile}.")
 
 
 class KeyInfoColumn(StrEnum):
