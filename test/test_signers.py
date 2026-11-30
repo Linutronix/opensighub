@@ -89,7 +89,7 @@ def test_hab4_sign(softhsm_shared, integration_config, sample_hab4csf_file, samp
     path_to_minimal_hab4_bin = sample_blob.parent
     signed_csf_dest = tmp_path / "csf.bin"
     with PublicObjectCache() as cc:
-        hab4_signer = Hab4Sign(cc, integration_config.hab4.verified())
+        hab4_signer = Hab4Sign.from_config(cc, integration_config.hab4)
         hab4_signer.sign(sample_hab4csf_file, signed_csf_dest, path_to_minimal_hab4_bin)
     assert signed_csf_dest.is_file()
     parser_stdout = subprocess.check_output(["hab_csf_parser", "-c", signed_csf_dest])
@@ -107,13 +107,15 @@ def test_hab4_sign(softhsm_shared, integration_config, sample_hab4csf_file, samp
     )
 
 
-def test_hab4_sign_validate_requires_srk_index(unit_config):
+def test_hab4_sign_from_config_requires_srks(unit_config):
     img_key = unit_config.signing_keys["acme-2025-hab4-img"]
     csf_key = unit_config.signing_keys["acme-2025-hab4-csf"]
-    with PublicObjectCache() as cc:
-        hab4_signer = Hab4Sign(cc, Hab4SigningCfg(img_key=img_key, csf_key=csf_key).verified())
-        with pytest.raises(OpensighubError, match="hab4 signing requires srk_index configured"):
-            hab4_signer.validate()
+    config = Hab4SigningCfg(img_key=img_key, csf_key=csf_key)
+    with (
+        PublicObjectCache() as cc,
+        pytest.raises(OpensighubError, match="hab4 signing requires srks configured"),
+    ):
+        Hab4Sign.from_config(cc, config)
 
 
 def test_raw_sign_errors(unit_config, tmp_path):
@@ -127,6 +129,31 @@ def test_raw_sign_errors(unit_config, tmp_path):
         raw_signer = RpiSign(cc, RawSigningCfg(key=key, alg_hash="nohash").verified())
         with pytest.raises(OpensighubError, match="Unsupported hash 'nohash'"):
             raw_signer.digest(artifact, tmp_path / "in.dig")
+
+
+@pytest.mark.parametrize(
+    ("img_issuer", "csf_issuer", "message"),
+    [
+        ("other-ca", "srk1", "hab4:img_key 'img' must be issued by one of srks"),
+        (None, "srk1", "hab4:img_key 'img' must be issued by one of srks"),
+        ("srk1", "other-ca", "hab4:csf_key 'csf' must be issued by one of srks"),
+        (
+            "srk2",
+            "srk1",
+            "hab4:img_key 'img' and hab4:csf_key 'csf' must be issued by the same SRK",
+        ),
+    ],
+)
+def test_hab4_sign_from_config_requires_keys_issued_by_srk(img_issuer, csf_issuer, message):
+    keys = {
+        name: SigningKey(Pkcs11Uri(token="t", object=name), cfg_id_init=name)
+        for name in ("srk1", "srk2", "other-ca")
+    }
+    img = SigningKey(Pkcs11Uri(token="t", object="img"), keys.get(img_issuer), cfg_id_init="img")
+    csf = SigningKey(Pkcs11Uri(token="t", object="csf"), keys.get(csf_issuer), cfg_id_init="csf")
+    config = Hab4SigningCfg(img_key=img, csf_key=csf, srks=[keys["srk1"], keys["srk2"]])
+    with PublicObjectCache() as cc, pytest.raises(OpensighubError, match=message):
+        Hab4Sign.from_config(cc, config)
 
 
 @pytest.mark.integration
