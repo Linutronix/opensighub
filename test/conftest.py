@@ -279,21 +279,21 @@ def swu_file(build_dir):
 
 @pytest.fixture
 def signing_config_yaml_block(sample_pin_file):
-    return f"""trusted-certificates:
+    return f"""signing-keys:
   acme-2025-hab4-srk1:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habSRK1CA;type=cert"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habSRK1CA?pin-source={sample_pin_file}"
   acme-2025-hab4-srk2:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habSRK2CA;type=cert"
-
-signing-keys:
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habSRK2CA?pin-source={sample_pin_file}"
   acme-2025-uefi:
     pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
   acme-2025-kernelmodules:
     pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
   acme-2025-hab4-img:
     pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+    issuer: acme-2025-hab4-srk1
   acme-2025-hab4-csf:
     pkcs11_uri: "pkcs11:token=SoftHSM;object=habCSF11?pin-source={sample_pin_file}"
+    issuer: acme-2025-hab4-srk1
   acme-2025-ta-root:
     pkcs11_uri: "pkcs11:token=SoftHSM;object=ta-root-key?pin-source={sample_pin_file}"
   acme-2025-rpi-boot:
@@ -321,10 +321,9 @@ optee_ta:
 hab4:
   img_key: acme-2025-hab4-img
   csf_key: acme-2025-hab4-csf
-  srk_certificates:
+  srks:
   - acme-2025-hab4-srk1
   - acme-2025-hab4-srk2
-  srk_index: 1
 
 rpi:
   key: acme-2025-rpi-boot

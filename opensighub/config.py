@@ -23,27 +23,6 @@ logger = logging.getLogger("opensighub")
 
 
 @dataclass
-class PublicKeyCertificate:
-    pkcs11_uri: Pkcs11Uri
-    cfg_id_init: InitVar[str] = ""
-    _id: str = field(default="", compare=False, repr=False, init=False)
-
-    def __post_init__(self, cfg_id_init: str):
-        self._id = cfg_id_init
-
-    @classmethod
-    def from_dict(cls, cfg_id: str, data: dict):
-        return cls(pkcs11_uri=Pkcs11Uri.try_parse(data["pkcs11_uri"]), cfg_id_init=cfg_id)
-
-    def to_dict(self) -> dict:
-        return {"pkcs11_uri": str(self.pkcs11_uri)}
-
-    @property
-    def cfg_id(self):
-        return self._id
-
-
-@dataclass
 class SigningKey:
     """
     Access to private objects require a PIN. To specify a PIN, the  PKCS#11 URI
@@ -249,33 +228,24 @@ class LinuxModuleSigningCfg(SignerCfg[K]):
 class Hab4SigningCfg(SignerCfg[K]):
     img_key: K
     csf_key: K
-    srk_certificates: list[PublicKeyCertificate] = field(default_factory=list)
-    srk_index: int | None = None
+    srks: list[SigningKey] = field(default_factory=list)
 
     @classmethod
-    def from_dict(
-        cls,
-        data: dict,
-        keys: dict[str, SigningKey],
-        certs: dict[str, PublicKeyCertificate],
-    ):
+    def from_dict(cls, data: dict, keys: dict[str, SigningKey]):
         return Hab4SigningCfg(
             img_key=keys[data["img_key"]] if "img_key" in data else None,
             csf_key=keys[data["csf_key"]] if "csf_key" in data else None,
-            srk_certificates=[certs[cert] for cert in data.get("srk_certificates", [])],
-            srk_index=int(data["srk_index"]) if "srk_index" in data else None,
+            srks=[keys[srk] for srk in data.get("srks", [])],
         )
 
     def to_dict(self) -> dict:
         data: dict = {}
-        if self.srk_index is not None:
-            data["srk_index"] = self.srk_index
         if self.img_key is not None:
             data["img_key"] = self.img_key.cfg_id
         if self.csf_key is not None:
             data["csf_key"] = self.csf_key.cfg_id
-        if self.srk_certificates:
-            data["srk_certificates"] = [cert.cfg_id for cert in self.srk_certificates]
+        if self.srks:
+            data["srks"] = [srk.cfg_id for srk in self.srks]
         return data
 
     def verified(self) -> "Hab4SigningCfg[SigningKey] | None":
@@ -401,12 +371,7 @@ class SignerProfile:
     rpi: RawSigningCfg | None = None
 
     @classmethod
-    def from_dict(
-        cls,
-        data: dict,
-        signing_keys: dict[str, SigningKey],
-        trusted_certificates: dict[str, PublicKeyCertificate],
-    ):
+    def from_dict(cls, data: dict, signing_keys: dict[str, SigningKey]):
         data = {k: v or {} for k, v in data.items()}
         uefi_cfg = UefiSigningCfg.from_dict(data["uefi"], signing_keys) if "uefi" in data else None
         swu_cfg = SwuSigningCfg.from_dict(data["swu"], signing_keys) if "swu" in data else None
@@ -415,11 +380,7 @@ class SignerProfile:
             if "kernel_modules" in data
             else None
         )
-        hab4_cfg = (
-            Hab4SigningCfg.from_dict(data["hab4"], signing_keys, trusted_certificates)
-            if "hab4" in data
-            else None
-        )
+        hab4_cfg = Hab4SigningCfg.from_dict(data["hab4"], signing_keys) if "hab4" in data else None
         optee_ta_cfg = (
             RawSigningCfg.from_dict(data["optee_ta"], signing_keys) if "optee_ta" in data else None
         )
@@ -529,6 +490,9 @@ class SignerProfile:
                 for name, var in self.uefi.variables.items()
             }
             self.uefi = replace(self.uefi, variables=variables)
+        if self.hab4 is not None:
+            srks = [srk for srk in self.hab4.srks if srk.cfg_id != key_id]
+            self.hab4 = replace(self.hab4, srks=srks)
 
 
 @dataclass
@@ -543,7 +507,6 @@ class Config:
     archive_keyring: Path | None
     log_level: int
     signing_keys: dict[str, SigningKey]
-    trusted_certificates: dict[str, PublicKeyCertificate]
     default_profile: SignerProfile = field(default_factory=SignerProfile)
     profiles: dict[str, SignerProfile] = field(default_factory=dict)
     active_profile: str | None = field(default=None, compare=False)
@@ -572,10 +535,6 @@ class Config:
             log_level = logging.INFO
         archives = {k: Archive.from_dict(v) for k, v in (data.get("archives") or {}).items()}
         signing_keys = _parse_signing_keys(data.get("signing-keys") or {})
-        trusted_certificates = {
-            k: PublicKeyCertificate.from_dict(k, v)
-            for k, v in (data.get("trusted-certificates") or {}).items()
-        }
         for key_id in signing_keys:
             validate_identifier("key ID", key_id)
         profiles_data = data.get("profiles") or {}
@@ -586,10 +545,9 @@ class Config:
             archive_keyring=Path(data["archive-keyring"]) if "archive-keyring" in data else None,
             log_level=log_level,
             signing_keys=signing_keys,
-            trusted_certificates=trusted_certificates,
-            default_profile=SignerProfile.from_dict(data, signing_keys, trusted_certificates),
+            default_profile=SignerProfile.from_dict(data, signing_keys),
             profiles={
-                name: SignerProfile.from_dict(p or {}, signing_keys, trusted_certificates)
+                name: SignerProfile.from_dict(p or {}, signing_keys)
                 for name, p in profiles_data.items()
             },
             _source=source,
@@ -604,10 +562,6 @@ class Config:
             data["archives"] = {name: a.to_dict() for name, a in self.archives.items()}
         if self.archive_keyring is not None:
             data["archive-keyring"] = str(self.archive_keyring)
-        if self.trusted_certificates:
-            data["trusted-certificates"] = {
-                cid: cert.to_dict() for cid, cert in self.trusted_certificates.items()
-            }
         data.update(self.default_profile.to_dict())
         if self.profiles:
             data["profiles"] = {name: p.to_dict() for name, p in self.profiles.items()}

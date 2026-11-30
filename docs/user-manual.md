@@ -80,12 +80,16 @@ archive-keyring: /usr/share/keyrings/debian-archive-keyring.gpg
 signing-keys:
   acme-2025-uefi:
     pkcs11_uri: "pkcs11:token=SoftHSM;object=acme2025uefi?pin-source=/tmp/pinfile"
-
-# Certificates referenced by name, currently only used by hab4's
-# srk_certificates below.
-trusted-certificates:
-  acme-srk-0:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=srk0;type=cert"
+  acme-srk1:
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=acmesrk1?pin-source=/tmp/pinfile"
+  acme-srk2:
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=acmesrk2?pin-source=/tmp/pinfile"
+  acme-hab4-csf:
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=acmehab4csf?pin-source=/tmp/pinfile"
+    issuer: acme-srk1
+  acme-hab4-img:
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=acmehab4img?pin-source=/tmp/pinfile"
+    issuer: acme-srk1
 
 log-level: INFO   # DEBUG, INFO, WARNING, ERROR, ...
 
@@ -104,12 +108,13 @@ uefi:
 kernel_modules:
   key: acme-2025-uefi
 
-# Files listed as type "hab4" are signed with NXP's cst.
+# Files listed as type "hab4" are signed with NXP's cst. The certificates of
+# srks form the SRK table, in this order. Its hash is fused into the device.
+# img_key and csf_key must be issued by the same SRK, which HAB then uses.
 hab4:
-  img_key: acme-2025-uefi
-  csf_key: acme-2025-uefi
-  srk_certificates: [acme-srk-0]   # names from trusted-certificates above
-  srk_index: 0
+  img_key: acme-hab4-img
+  csf_key: acme-hab4-csf
+  srks: [acme-srk1, acme-srk2]
 
 # Files listed as type "optee-ta-core" are signed via sign_encrypt.py.
 optee_ta:

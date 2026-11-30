@@ -13,7 +13,6 @@ from opensighub.config import (
     DebArchiveEntry,
     Hab4SigningCfg,
     LinuxModuleSigningCfg,
-    PublicKeyCertificate,
     QualifiedSignerPath,
     RawSigningCfg,
     SignerPath,
@@ -23,12 +22,26 @@ from opensighub.config import (
     UefiSigningCfg,
     UefiVariableCfg,
 )
-from opensighub.util import OpensighubError, Pkcs11ObjectType, Pkcs11Uri, Pkcs11UriQattr
+from opensighub.util import OpensighubError, Pkcs11Uri, Pkcs11UriQattr
 
 
 def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
     cfg_dict = yaml.safe_load(unit_config_yaml)
     cfg = Config.from_dict(cfg_dict)
+    srk1 = SigningKey(
+        pkcs11_uri=Pkcs11Uri(
+            token="SoftHSM",
+            object="habSRK1CA",
+            qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+        )
+    )
+    srk2 = SigningKey(
+        pkcs11_uri=Pkcs11Uri(
+            token="SoftHSM",
+            object="habSRK2CA",
+            qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+        )
+    )
     assert cfg == Config(
         {
             "debian_org": Archive(
@@ -47,6 +60,8 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
         archive_keyring=repo_pubkey_file,
         log_level=10,
         signing_keys={
+            "acme-2025-hab4-srk1": srk1,
+            "acme-2025-hab4-srk2": srk2,
             "acme-2025-uefi": SigningKey(
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
@@ -66,14 +81,16 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     token="SoftHSM",
                     object="habIMG11",
                     qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
-                )
+                ),
+                issuer=srk1,
             ),
             "acme-2025-hab4-csf": SigningKey(
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="habCSF11",
                     qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
-                )
+                ),
+                issuer=srk1,
             ),
             "acme-2025-ta-root": SigningKey(
                 pkcs11_uri=Pkcs11Uri(
@@ -94,18 +111,6 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     token="SoftHSM",
                     object="SWU",
                     qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
-                )
-            ),
-        },
-        trusted_certificates={
-            "acme-2025-hab4-srk1": PublicKeyCertificate(
-                pkcs11_uri=Pkcs11Uri(
-                    token="SoftHSM", object="habSRK1CA", type=Pkcs11ObjectType.CERT
-                )
-            ),
-            "acme-2025-hab4-srk2": PublicKeyCertificate(
-                pkcs11_uri=Pkcs11Uri(
-                    token="SoftHSM", object="habSRK2CA", type=Pkcs11ObjectType.CERT
                 )
             ),
         },
@@ -147,28 +152,18 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                         token="SoftHSM",
                         object="habIMG11",
                         qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
-                    )
+                    ),
+                    issuer=srk1,
                 ),
                 csf_key=SigningKey(
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="habCSF11",
                         qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
-                    )
+                    ),
+                    issuer=srk1,
                 ),
-                srk_certificates=[
-                    PublicKeyCertificate(
-                        pkcs11_uri=Pkcs11Uri(
-                            token="SoftHSM", object="habSRK1CA", type=Pkcs11ObjectType.CERT
-                        )
-                    ),
-                    PublicKeyCertificate(
-                        pkcs11_uri=Pkcs11Uri(
-                            token="SoftHSM", object="habSRK2CA", type=Pkcs11ObjectType.CERT
-                        )
-                    ),
-                ],
-                srk_index=1,
+                srks=[srk1, srk2],
             ),
             optee_ta=RawSigningCfg(
                 key=SigningKey(
@@ -265,7 +260,6 @@ def test_register_key_for_signer_hab4_creates_section():
         signing_keys={
             "new-key": SigningKey(pkcs11_uri=Pkcs11Uri(token="SoftHSM", object="new-key"))
         },
-        trusted_certificates={},
     )
     config.set_key_for_signer(QualifiedSignerPath(SignerPath.HAB4_IMG_KEY), "new-key")
     assert config.hab4.img_key == config.signing_keys["new-key"]
@@ -307,7 +301,6 @@ def test_remove_signing_key_clears_only_uefi_variable_key():
         archive_keyring=None,
         log_level=10,
         signing_keys={"main-key": key, "var-key": var_key},
-        trusted_certificates={},
         default_profile=SignerProfile(
             uefi=UefiSigningCfg(key=key, variables={"myvar": UefiVariableCfg(key=var_key)})
         ),
@@ -330,13 +323,11 @@ def test_config_to_dict_omits_none_sections():
         archive_keyring=None,
         log_level=20,
         signing_keys={},
-        trusted_certificates={},
     )
     result = config.to_dict()
     for absent in (
         "archives",
         "archive-keyring",
-        "trusted-certificates",
         "uefi",
         "swu",
         "kernel_modules",
@@ -594,3 +585,17 @@ def test_remove_signing_key_with_issued_keys_raises():
     cfg = Config.from_dict(_hierarchy(root=None, leaf="root"))
     with pytest.raises(OpensighubError, match="Signing key 'root' required by leaf"):
         cfg.remove_signing_key("root")
+
+
+def test_remove_signing_key_drops_srk():
+    cfg = Config.from_dict(
+        {
+            "signing-keys": {
+                "srk1": {"pkcs11_uri": "pkcs11:token=t;object=srk1"},
+                "srk2": {"pkcs11_uri": "pkcs11:token=t;object=srk2"},
+            },
+            "hab4": {"srks": ["srk1", "srk2"]},
+        }
+    )
+    cfg.remove_signing_key("srk2")
+    assert [srk.cfg_id for srk in cfg.hab4.srks] == ["srk1"]

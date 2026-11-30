@@ -345,9 +345,19 @@ class LinuxModuleSign:
 
 
 class Hab4Sign:
-    def __init__(self, public_objects: PublicObjectCache, config: Hab4SigningCfg[SigningKey]):
+    def __init__(
+        self,
+        public_objects: PublicObjectCache,
+        img_key: SigningKey,
+        csf_key: SigningKey,
+        srk_table: list[SigningKey],
+        srk_index: int,
+    ):
         self.public_objects: PublicObjectCache = public_objects
-        self.config = config
+        self.img_key = img_key
+        self.csf_key = csf_key
+        self.srk_table = srk_table
+        self.srk_index = srk_index
 
     @classmethod
     def from_config(
@@ -356,13 +366,30 @@ class Hab4Sign:
         verified = config.verified() if config else None
         if verified is None:
             return None
-        signer = cls(public_objects, verified)
+        if not verified.srks:
+            raise OpensighubError("hab4 signing requires srks configured")
+
+        # CSF and IMG keys must be issued directly by an SRK
+        def srk_index(signer_path: SignerPath, key: SigningKey) -> int:
+            if key.issuer is None or key.issuer not in verified.srks:
+                raise OpensighubError(f"{signer_path} '{key.cfg_id}' must be issued by one of srks")
+            return verified.srks.index(key.issuer)
+
+        img_srk_index = srk_index(SignerPath.HAB4_IMG_KEY, verified.img_key)
+        csf_srk_index = srk_index(SignerPath.HAB4_CSF_KEY, verified.csf_key)
+        if img_srk_index != csf_srk_index:
+            raise OpensighubError(
+                f"{SignerPath.HAB4_IMG_KEY} '{verified.img_key.cfg_id}' and "
+                f"{SignerPath.HAB4_CSF_KEY} '{verified.csf_key.cfg_id}' must be issued by the "
+                "same SRK"
+            )
+        signer = cls(
+            public_objects, verified.img_key, verified.csf_key, verified.srks, csf_srk_index
+        )
         signer.validate()
         return signer
 
     def validate(self) -> None:
-        if self.config.srk_index is None:
-            raise OpensighubError("hab4 signing requires srk_index configured")
         raise_if_tool_missing("srktool", "cst")
 
     def make_srktable(self, output_dir: Path) -> Path:
@@ -370,9 +397,7 @@ class Hab4Sign:
 
         Requires srktool from NXP imx code signing tools.
         """
-        srk_certs = [
-            str(self.public_objects[cert.pkcs11_uri]) for cert in self.config.srk_certificates
-        ]
+        srk_certs = [str(self.public_objects.certificate(srk.pkcs11_uri)) for srk in self.srk_table]
         env = os.environ.copy()
         table_bin_outfile = output_dir / "table.bin"
         efuses_outfile = output_dir / "efuses.bin"
@@ -464,8 +489,7 @@ class Hab4Sign:
         The signing process is as follows:
         1. Temporarily export public key certificates from PKCS#11 provider.
         2. Create temporary SRK table from the public key certificates.
-        3. Set File in [Install SRK], [Install CSFK], [Install Key]
-           CSF file sections to PKCS#11 URIs as given by Hab4SigningCfg.
+        3. Replace File in the CSF with the SRK table and PKCS#11 URIs.
         4. Sign using NXP cst 4.0 and keys from PKCS#11 provider.
 
         Note: File URIs refer to public key certificates. Corresponding
@@ -478,14 +502,13 @@ class Hab4Sign:
         ):
             tmp_working_dir_path = Path(tmp_working_dir)
             srk_table = self.make_srktable(tmp_working_dir_path)
-            assert self.config.srk_index is not None
             self.csf_substitute(
                 csf_in,
                 csf_tmp_out,
                 srk_table,
-                self.config.srk_index,
-                str(self.config.csf_key.pkcs11_uri),
-                str(self.config.img_key.pkcs11_uri),
+                self.srk_index,
+                str(self.csf_key.pkcs11_uri),
+                str(self.img_key.pkcs11_uri),
                 auth_data_prefix,
             )
             cmd = ["cst", "-i", csf_tmp_out.name, "-o", str(csf_bin_out_path), "-b", "pkcs11"]
