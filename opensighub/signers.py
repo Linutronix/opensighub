@@ -79,15 +79,15 @@ class UefiSign:
     def validate(self) -> None:
         raise_if_tool_missing("sbsign")
 
-    def validate_job(self, job: "UefiSignJob") -> None:
-        if job.artifact.resolve() == job.signed_artifact.resolve():
-            if job.detached:
+    def validate_job(self, artifact: Path, signed_artifact: Path, detached: bool) -> None:
+        if artifact.resolve() == signed_artifact.resolve():
+            if detached:
                 print(
-                    f"Warning: '{job.signed_artifact}' will be overwritten by its own detached "
+                    f"Warning: '{signed_artifact}' will be overwritten by its own detached "
                     "signature. Consider passing a different --output.",
                     file=sys.stderr,
                 )
-            confirm_overwrite(job.signed_artifact, self.force_overwrite)
+            confirm_overwrite(signed_artifact, self.force_overwrite)
 
     def sign(self, artifact: Path, signed_artifact: Path, detached: bool = True):
         """Sign (U)EFI PE/Coff binaries with sbsign."""
@@ -127,10 +127,10 @@ class SwuSign:
     def validate(self) -> None:
         raise_if_tool_missing("swugenerator")
 
-    def validate_job(self, job: "SwuSignJob") -> None:
-        if job.artifact.resolve() == job.signed_artifact.resolve():
+    def validate_job(self, artifact: Path, signed_artifact: Path) -> None:
+        if artifact.resolve() == signed_artifact.resolve():
             raise OpensighubError(
-                f"swusign cannot sign {job.signed_artifact} in place. Pass a different --output."
+                f"swusign cannot sign {signed_artifact} in place. Pass a different --output."
             )
 
     def sign(self, artifact: Path, signed_artifact: Path, detached: bool = True):
@@ -572,12 +572,6 @@ class SignerRegistry:
         assert isinstance(instance, cls)
         return instance
 
-    def validate(self, job: "Job") -> None:
-        job.validate(self)
-
-    def sign(self, job: "Job") -> None:
-        job.sign(self)
-
     @staticmethod
     def _configured(section: T | None, name: str) -> T:
         if section is None:
@@ -631,6 +625,9 @@ class SignJob:
     def validate(self, registry: SignerRegistry) -> None:
         """Validate parameters and artifacts per job."""
 
+    def sign(self, registry: SignerRegistry) -> None:
+        raise NotImplementedError
+
 
 @dataclass
 class SwuSignJob(SignJob):
@@ -640,7 +637,7 @@ class SwuSignJob(SignJob):
     signed_artifact: Path
 
     def validate(self, registry: SignerRegistry) -> None:
-        registry.get_instance(self.signer_type).validate_job(self)
+        registry.get_instance(self.signer_type).validate_job(self.artifact, self.signed_artifact)
 
     def sign(self, registry: SignerRegistry) -> None:
         registry.get_instance(self.signer_type).sign(self.artifact, self.signed_artifact)
@@ -655,7 +652,9 @@ class UefiSignJob(SignJob):
     detached: bool = True
 
     def validate(self, registry: SignerRegistry) -> None:
-        registry.get_instance(self.signer_type).validate_job(self)
+        registry.get_instance(self.signer_type).validate_job(
+            self.artifact, self.signed_artifact, self.detached
+        )
 
     def sign(self, registry: SignerRegistry) -> None:
         registry.get_instance(self.signer_type).sign(
@@ -750,18 +749,6 @@ class RpiEepromSignJob(RawSignJob):
         )
 
 
-Job = (
-    UefiSignJob
-    | UefiVariableSignJob
-    | LinuxModuleSignJob
-    | Hab4SignJob
-    | RpiSignJob
-    | RpiEepromSignJob
-    | OpteeTaSignJob
-    | SwuSignJob
-)
-
-
 def _worker_init() -> None:
     # Leave Ctrl-C handling to the main process. It sends SIGTERM to workers.
     signal.signal(signal.SIGINT, lambda _signum, _frame: None)
@@ -772,11 +759,14 @@ class SigningPool:
         self.registry = registry
         self.parallel = parallel
 
-    def sign(self, jobs: Sequence[Job]):
+    def sign(self, jobs: Sequence[SignJob]):
         for signer_type in dict.fromkeys(job.signer_type for job in jobs):
             if error := self.registry.errors.get(signer_type):
                 raise error
         for job in jobs:
-            self.registry.validate(job)
+            job.validate(self.registry)
         with Pool(self.parallel, _worker_init) as p:
-            p.map(self.registry.sign, jobs)
+            p.map(self._sign_job, jobs)
+
+    def _sign_job(self, job: SignJob) -> None:
+        job.sign(self.registry)
