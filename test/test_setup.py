@@ -312,7 +312,7 @@ def test_setup_get_key_info_name_uri(unit_config):
 
 def test_setup_get_key_info_all_name_uri(unit_config):
     key_info = get_key_info(unit_config, [KeyInfoColumn.KEYID, KeyInfoColumn.URI])
-    assert len(key_info) == 7
+    assert len(key_info) == 9
     for columns in key_info:
         assert len(columns) == 2
 

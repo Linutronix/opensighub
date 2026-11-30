@@ -183,7 +183,6 @@ def empty_config():
         archive_keyring=None,
         log_level=20,
         signing_keys={},
-        trusted_certificates={},
     )
 
 
