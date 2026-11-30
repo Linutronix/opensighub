@@ -19,9 +19,9 @@ import yaml
 from platformdirs import user_config_path
 
 from opensighub import setup
-from opensighub.cache import MultiprocessingCertCache
 from opensighub.config import Config
 from opensighub.debian import DebianSigningJob, DebianSigningProcessor
+from opensighub.publicobjects import PublicObjectCache
 from opensighub.signers import (
     Hab4Sign,
     LinuxModuleSign,
@@ -128,7 +128,7 @@ class SigningBaseCmd(BaseCmd):
     parallel: int
 
     def processor_factory(
-        self, config: Config, cert_cache: MultiprocessingCertCache
+        self, config: Config, public_objects: PublicObjectCache
     ) -> Callable[[], None]:
         raise NotImplementedError
 
@@ -140,7 +140,7 @@ class DebSignCmd(SigningBaseCmd):
     sbuild_args: list[str] = field(default_factory=list)
 
     def processor_factory(
-        self, config: Config, cert_cache: MultiprocessingCertCache
+        self, config: Config, public_objects: PublicObjectCache
     ) -> Callable[[], None]:
         debian_processor = DebianSigningProcessor(
             config,
@@ -150,14 +150,16 @@ class DebSignCmd(SigningBaseCmd):
             self.assume_yes,
         )
         worker = SigningPool(
-            UefiSign(cert_cache, config.uefi, self.assume_yes) if config.uefi else None,
+            UefiSign(public_objects, config.uefi, self.assume_yes) if config.uefi else None,
             None,  # UefiVariableSign
             None,  # SwuSign
-            LinuxModuleSign(cert_cache, config.kernel_modules) if config.kernel_modules else None,
-            Hab4Sign(cert_cache, config.hab4) if config.hab4 else None,
-            OpteeTaSign(cert_cache, config.optee_ta) if config.optee_ta else None,
-            RpiSign(cert_cache, config.rpi) if config.rpi else None,
-            RpiEepromSign(cert_cache, config.rpi) if config.rpi else None,
+            LinuxModuleSign(public_objects, config.kernel_modules)
+            if config.kernel_modules
+            else None,
+            Hab4Sign(public_objects, config.hab4) if config.hab4 else None,
+            OpteeTaSign(public_objects, config.optee_ta) if config.optee_ta else None,
+            RpiSign(public_objects, config.rpi) if config.rpi else None,
+            RpiEepromSign(public_objects, config.rpi) if config.rpi else None,
             parallel=self.parallel,
         )
 
@@ -174,11 +176,11 @@ class UefiVarSignCmd(SigningBaseCmd):
     jobs: list[UefiVariableSignJob]
 
     def processor_factory(
-        self, config: Config, cert_cache: MultiprocessingCertCache
+        self, config: Config, public_objects: PublicObjectCache
     ) -> Callable[[], None]:
         pool = SigningPool(
             None,  # uefi_signer
-            UefiVariableSign(cert_cache, config.uefi) if config.uefi else None,
+            UefiVariableSign(public_objects, config.uefi) if config.uefi else None,
             None,  # swu_signer
             None,  # linux_module_signer
             None,  # hab4_signer
@@ -199,12 +201,12 @@ class SwuSignCmd(SigningBaseCmd):
     jobs: list[SwuSignJob]
 
     def processor_factory(
-        self, config: Config, cert_cache: MultiprocessingCertCache
+        self, config: Config, public_objects: PublicObjectCache
     ) -> Callable[[], None]:
         pool = SigningPool(
             None,  # uefi_signer
             None,  # UefiVariableSign
-            SwuSign(cert_cache, config.swu) if config.swu else None,
+            SwuSign(public_objects, config.swu) if config.swu else None,
             None,  # linux_module_signer
             None,  # hab4_signer
             None,  # optee_ta_signer
@@ -224,10 +226,10 @@ class EfiBinarySignCmd(SigningBaseCmd):
     jobs: list[UefiSignJob]
 
     def processor_factory(
-        self, config: Config, cert_cache: MultiprocessingCertCache
+        self, config: Config, public_objects: PublicObjectCache
     ) -> Callable[[], None]:
         pool = SigningPool(
-            UefiSign(cert_cache, config.uefi, self.assume_yes) if config.uefi else None,
+            UefiSign(public_objects, config.uefi, self.assume_yes) if config.uefi else None,
             None,  # uefi_variable_signer
             None,  # swu_signer
             None,  # linux_module_signer
@@ -790,12 +792,12 @@ def sign_main(run_config: SigningCmd):
 
     logger.setLevel(run_config.config.log_level)
 
-    with multiprocessing.Manager() as manager:
-        shared_data = manager.dict()
-        shared_data_lock = manager.Lock()
-        with MultiprocessingCertCache(shared_data, shared_data_lock) as cert_cache:
-            process = run_config.processor_factory(run_config.config, cert_cache)
-            process()
+    with (
+        multiprocessing.Manager() as manager,
+        PublicObjectCache.shared(manager) as public_objects,
+    ):
+        process = run_config.processor_factory(run_config.config, public_objects)
+        process()
 
 
 def run_setup(run_config: SetupCmd) -> None:

@@ -18,7 +18,6 @@ from multiprocessing import Pool
 from pathlib import Path
 from typing import IO
 
-from opensighub.cache import CertCache
 from opensighub.config import (
     Hab4SigningCfg,
     LinuxModuleSigningCfg,
@@ -26,6 +25,7 @@ from opensighub.config import (
     SwuSigningCfg,
     UefiSigningCfg,
 )
+from opensighub.publicobjects import PublicObjectCache
 from opensighub.util import OpensighubError, Pkcs11Uri, raise_if_tool_missing
 
 logger = logging.getLogger("opensighub")
@@ -181,9 +181,12 @@ Job = (
 
 class UefiSign:
     def __init__(
-        self, cert_cache: CertCache, config: UefiSigningCfg, force_overwrite: bool = False
+        self,
+        public_objects: PublicObjectCache,
+        config: UefiSigningCfg,
+        force_overwrite: bool = False,
     ):
-        self.cert_cache: CertCache = cert_cache
+        self.public_objects: PublicObjectCache = public_objects
         self.config = config
         self.force_overwrite = force_overwrite
 
@@ -205,7 +208,7 @@ class UefiSign:
         assert self.config.key.pkcs11_uri is not None
         key_uri = Pkcs11Uri.try_parse(self.config.key.pkcs11_uri)
         key_uri, cert_uri = key_uri.to_private_cert_pair()
-        certificate_file = self.cert_cache[cert_uri]
+        certificate_file = self.public_objects[cert_uri]
         cmd = ["sbsign"]
         if detached:
             cmd.append("--detached")
@@ -229,8 +232,8 @@ class UefiSign:
 
 
 class SwuSign:
-    def __init__(self, cert_cache: CertCache, config: SwuSigningCfg):
-        self.cert_cache: CertCache = cert_cache
+    def __init__(self, public_objects: PublicObjectCache, config: SwuSigningCfg):
+        self.public_objects: PublicObjectCache = public_objects
         self.config = config
 
     def preflight(self, job: SwuSignJob) -> None:
@@ -246,7 +249,7 @@ class SwuSign:
         assert self.config.key.pkcs11_uri is not None
         key_uri = Pkcs11Uri.try_parse(self.config.key.pkcs11_uri)
         key_uri, cert_uri = key_uri.to_private_cert_pair()
-        certificate_file = self.cert_cache[cert_uri]
+        certificate_file = self.public_objects[cert_uri]
         cmd = [
             "swugenerator",
             "-g",
@@ -268,8 +271,8 @@ class SwuSign:
 
 
 class UefiVariableSign:
-    def __init__(self, cert_cache: CertCache, config: UefiSigningCfg):
-        self.cert_cache: CertCache = cert_cache
+    def __init__(self, public_objects: PublicObjectCache, config: UefiSigningCfg):
+        self.public_objects: PublicObjectCache = public_objects
         self.config = config
 
     def preflight(self, job: UefiVariableSignJob) -> None:
@@ -293,7 +296,7 @@ class UefiVariableSign:
         assert self.config.key.pkcs11_uri is not None
         key_uri = Pkcs11Uri.try_parse(self.config.key.pkcs11_uri)
         key_uri, cert_uri = key_uri.to_private_cert_pair()
-        certificate_file = self.cert_cache[cert_uri]
+        certificate_file = self.public_objects[cert_uri]
 
         cmd = ["sbvarsign"]
         attr_cmd_arg = []
@@ -325,8 +328,8 @@ class UefiVariableSign:
 
 
 class LinuxModuleSign:
-    def __init__(self, cert_cache: CertCache, config: LinuxModuleSigningCfg):
-        self.cert_cache: CertCache = cert_cache
+    def __init__(self, public_objects: PublicObjectCache, config: LinuxModuleSigningCfg):
+        self.public_objects: PublicObjectCache = public_objects
         self.config = config
 
     def preflight(self, job: LinuxModuleSignJob) -> None:
@@ -345,7 +348,7 @@ class LinuxModuleSign:
         assert self.config.key.pkcs11_uri is not None
         key_uri = Pkcs11Uri.try_parse(self.config.key.pkcs11_uri)
         key_uri, cert_uri = key_uri.to_private_cert_pair()
-        certificate_file = self.cert_cache[cert_uri]
+        certificate_file = self.public_objects[cert_uri]
         with tempfile.TemporaryDirectory() as tmp_dir_name:
             artifact_copy = Path(tmp_dir_name) / "module.ko"
             move_detached_signature = None
@@ -367,8 +370,8 @@ class LinuxModuleSign:
 
 
 class Hab4Sign:
-    def __init__(self, cert_cache: CertCache, config: Hab4SigningCfg):
-        self.cert_cache: CertCache = cert_cache
+    def __init__(self, public_objects: PublicObjectCache, config: Hab4SigningCfg):
+        self.public_objects: PublicObjectCache = public_objects
         self.config = config
 
     def preflight(self, job: Hab4SignJob) -> None:
@@ -387,7 +390,9 @@ class Hab4Sign:
 
         Requires srktool from NXP imx code signing tools.
         """
-        srk_certs = [str(self.cert_cache[cert.pkcs11_uri]) for cert in self.config.srk_certificates]
+        srk_certs = [
+            str(self.public_objects[cert.pkcs11_uri]) for cert in self.config.srk_certificates
+        ]
         env = os.environ.copy()
         table_bin_outfile = output_dir / "table.bin"
         efuses_outfile = output_dir / "efuses.bin"
@@ -512,8 +517,8 @@ class Hab4Sign:
 
 
 class RawSign:
-    def __init__(self, cert_cache: CertCache, config: RawSigningCfg):
-        self.cert_cache: CertCache = cert_cache
+    def __init__(self, public_objects: PublicObjectCache, config: RawSigningCfg):
+        self.public_objects: PublicObjectCache = public_objects
         self.config = config
 
     def preflight(self, job: RawSignJob) -> None:
@@ -609,8 +614,7 @@ class OpteeTaSign(RawSign):
 
         assert self.config.key.pkcs11_uri is not None
         key_uri = Pkcs11Uri.try_parse(self.config.key.pkcs11_uri)
-        key_uri, pubkey_uri = key_uri.to_private_pubkey()
-        pubkey_path = self.cert_cache[pubkey_uri]
+        pubkey_path = self.public_objects.public_key(key_uri)
 
         with tempfile.TemporaryDirectory() as tmpdir_str:
             tmpdir = Path(tmpdir_str)
