@@ -145,12 +145,6 @@ class OpenSSL:
             f"Failed to sign '{digest}' with '{key_uri}'",
         )
 
-    @classmethod
-    def digest(cls, alg_hash: str, artifact: Path, digest: Path) -> None:
-        cmd = ["openssl", "dgst", "-" + alg_hash, "-binary", "-out", str(digest), str(artifact)]
-        logger.debug("%s", " ".join(cmd))
-        subprocess.check_call(cmd)
-
     @staticmethod
     def _encode_subject(subject: Subject) -> str:
         fields = [
