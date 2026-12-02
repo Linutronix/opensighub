@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import base64
+import hashlib
 import logging
 import os
 import re
@@ -534,7 +535,12 @@ class RawSign:
     def digest(self, artifact: Path, digest: Path):
         assert self.config.alg_hash is not None
         logger.info("Digest raw binary %s", artifact)
-        OpenSSL.digest(self.config.alg_hash, artifact, digest)
+        with artifact.open("rb") as f:
+            try:
+                hashed = hashlib.file_digest(f, self.config.alg_hash)
+            except ValueError as e:
+                raise OpensighubError(f"Unsupported hash '{self.config.alg_hash}'") from e
+        digest.write_bytes(hashed.digest())
 
 
 class OpteeTaSign(RawSign):
