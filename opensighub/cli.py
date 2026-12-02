@@ -20,7 +20,7 @@ import yaml
 from platformdirs import user_config_path
 
 from opensighub import setup
-from opensighub.config import Config, QualifiedSignerPath, SignerPath
+from opensighub.config import Config, QualifiedSignerPath, SignerPath, validate_identifier
 from opensighub.debian import DebianSigningJob, DebianSigningProcessor
 from opensighub.publicobjects import PublicObjectCache
 from opensighub.signers import (
@@ -415,6 +415,14 @@ def _qualified_signer_path(value: str) -> QualifiedSignerPath:
         raise argparse.ArgumentTypeError(f"{e}. Available signers: {', '.join(SignerPath)}") from e
 
 
+def _key_id(value: str) -> str:
+    try:
+        validate_identifier("key ID", value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from e
+    return value
+
+
 def _qualified_signer_paths(value: str) -> list[QualifiedSignerPath]:
     return [_qualified_signer_path(v) for v in value.split(",") if v]
 
@@ -579,6 +587,7 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
     genkey_parser.add_argument(
         "--key-id",
         default=setup.SOFTHSM_TEST_UEFI_KEY_LABEL,
+        type=_key_id,
         help="ID to generate the key under in configuration signing-keys section. Defaults to '%(default)s'.",
     )
     genkey_parser.add_argument(
@@ -628,6 +637,7 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
     )
     delkey_key_id_arg = delkey_parser.add_argument(
         "key_id",
+        type=_key_id,
         help="ID of the key in config.yaml's signing-keys section to delete.",
     )
     assign_parser = setup_sub_parsers.add_parser(
@@ -637,6 +647,7 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
     )
     assign_key_id_arg = assign_parser.add_argument(
         "key_id",
+        type=_key_id,
         help="ID of the key in config.yaml's signing-keys section to assign.",
     )
     assign_parser.add_argument(
@@ -674,6 +685,7 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
     importcert_key_id_arg = importcert_parser.add_argument(
         "--key-id",
         default=None,
+        type=_key_id,
         help="ID of the associated signing key in configuration. If omitted, a key is matched automatically "
         "by comparing public key hashes.",
     )
@@ -685,6 +697,7 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
     listkeys_parser.add_argument(
         "key_id",
         nargs="?",
+        type=_key_id,
         help="ID of the key in config.yaml. If omitted, all keys are listed.",
     )
     listkeys_parser.add_argument(
@@ -708,6 +721,7 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
     )
     key_id_arg = csr_parser.add_argument(
         "key_id",
+        type=_key_id,
         help="ID of the key in config.yaml's signing-keys section to generate a CSR for.",
     )
     csr_parser.add_argument("--country", help="Subject countryName (C).")

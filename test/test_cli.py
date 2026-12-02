@@ -178,6 +178,12 @@ def test_cli_debsign_sbuild_args_require_build():
         parse_args(argv)
 
 
+def test_cli_invalid_key_id(capsys):
+    with pytest.raises(SystemExit):
+        parse_args(["setup", "genkey", "--key-id", "../x"])
+    assert "key ID '../x' may only contain" in capsys.readouterr().err
+
+
 def test_cli_csr_unknown_purpose(capsys):
     with pytest.raises(SystemExit):
         parse_args(["setup", "csr", "product1", "--purpose", "codeSigning,bogus"])
