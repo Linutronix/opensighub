@@ -63,7 +63,7 @@ def setup_local_token(config_path: Path) -> None:
     token_dir.mkdir(exist_ok=True)
     softhsm2_conf.parent.mkdir(parents=True, exist_ok=True)
     if not softhsm2_conf.exists():
-        logger.info(f"Writing opensighub-specific local SoftHSM configuration to {softhsm2_conf}")
+        logger.debug(f"Writing opensighub-specific local SoftHSM configuration to {softhsm2_conf}")
         softhsm2_conf.write_text(
             f"directories.tokendir = {token_dir}\nobjectstore.backend = file\nlog.level = INFO\n"
         )
@@ -78,7 +78,7 @@ def setup_local_token(config_path: Path) -> None:
     enable_local_softhsm2(config_path)
     slots = subprocess.check_output(["softhsm2-util", "--show-slots"]).decode()
     if not SOFTHSM_LOCAL_TOKEN_LABEL in slots:
-        logger.info(f"Setting up local SoftHSM token in {token_dir}")
+        logger.debug(f"Setting up local SoftHSM token in {token_dir}")
         subprocess.check_call(
             [
                 "softhsm2-util",
@@ -164,7 +164,7 @@ def setup_genkey(
         raise OpensighubError(f"Objects with ID '{key_id}' already exist")
 
     try:
-        logger.info(f"Generating key on {token_uri}")
+        logger.debug(f"Generating key on {token_uri}")
         P11Kit.generate_keypair(token_uri, key_id, key_properties)
         # This should really be checked by API object handle, but we can't as long as we shell out to p11-kit.
         if Pkcs11ObjectType.PRIVATE not in P11Kit.resolve(key_uri, login=True):
@@ -173,16 +173,18 @@ def setup_genkey(
 
         with tempfile.TemporaryDirectory() as tmp_cert_dir:
             cert_pem = Path(tmp_cert_dir) / f"{key_id}.pem"
-            logger.info(f"Generating certificate for {key_id}")
+            logger.debug(f"Generating certificate for {key_id}")
             OpenSSL.self_signed_cert(key_uri, Subject(common_name="opensighub"), 3650, cert_pem)
-            logger.info(f"Import certificate to {token_uri}")
+            logger.debug(f"Import certificate to {token_uri}")
             P11Kit.import_object(token_uri, cert_pem, key_id, key_uri.id)
 
         for use in use_for:
             config.set_key_for_signer(use.split(":"), key_id)
     finally:
         config.save()
-    logger.info(f"Key '{key_id}' generated and entered in {config._source}.")
+    logger.info(
+        f"Key '{key_id}' with self-signed certificate created on token '{token_uri.token}'."
+    )
 
 
 def setup_delkey(config: Config, key_id: str) -> None:
@@ -202,7 +204,6 @@ def setup_delkey(config: Config, key_id: str) -> None:
 
     config.remove_signing_key(key_id)
     config.save()
-    logger.info(f"Key '{key_id}' removed from {config._source}.")
 
 
 def setup_importcert(
@@ -294,8 +295,8 @@ def generate_csr(
         confirm_overwrite(csr_path, force_overwrite)
     csr_path.parent.mkdir(parents=True, exist_ok=True)
 
-    logger.info(f"Generating CSR for key '{key_id}' at {csr_path}")
     OpenSSL.generate_csr(signing_key.pkcs11_uri, subject, csr_path, purpose)
+    logger.info(f"CSR for key '{key_id}' written to {csr_path}.")
 
 
 def _key_uri(key: SigningKey) -> str:
