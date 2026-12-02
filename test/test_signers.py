@@ -118,13 +118,18 @@ def test_hab4_sign_preflight_requires_complete_config():
             hab4_signer.preflight(job)
 
 
-def test_raw_sign_preflight_requires_hash(unit_config):
+def test_raw_sign_errors(unit_config, tmp_path):
     job = RawSignJob(artifact=Path("in.bin"), signed_artifact=Path("out.bin"))
     key = unit_config.signing_keys["acme-2025-ta-root"]
+    artifact = tmp_path / "in.bin"
+    artifact.write_bytes(b"abc")
     with PublicObjectCache() as cc:
         raw_signer = RpiSign(cc, RawSigningCfg(key=key))
         with pytest.raises(OpensighubError, match="'hash' configured"):
             raw_signer.preflight(job)
+        raw_signer = RpiSign(cc, RawSigningCfg(key=key, alg_hash="nohash"))
+        with pytest.raises(OpensighubError, match="Unsupported hash 'nohash'"):
+            raw_signer.digest(artifact, tmp_path / "in.dig")
 
 
 @pytest.mark.integration
