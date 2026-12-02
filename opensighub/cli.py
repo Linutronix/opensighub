@@ -105,6 +105,7 @@ class BaseCmd:
     config_path: Path
     output: Path
     assume_yes: bool = field(default=False, kw_only=True)
+    loaded_digest: str | None = field(default=None, init=False, repr=False)
 
     @cached_property
     def config(self) -> Config:
@@ -121,7 +122,16 @@ class BaseCmd:
             cfg_dict = {}
         except OSError as e:
             raise OpensighubError(f"Could not read config file: {e}") from e
-        return Config.from_dict(cfg_dict, source=self.config_path)
+        config = Config.from_dict(cfg_dict, source=self.config_path)
+        self.loaded_digest = config.digest
+        return config
+
+    @property
+    def config_updated(self) -> bool:
+        return self.loaded_digest is not None and self.config.saved_digest not in (
+            None,
+            self.loaded_digest,
+        )
 
 
 @dataclass
@@ -818,7 +828,13 @@ def main():
 
     try:
         if isinstance(run_config, SetupCmd):
-            run_setup(run_config)
+            try:
+                run_setup(run_config)
+            finally:
+                if run_config.config_updated:
+                    logging.getLogger("opensighub").info(
+                        f"Configuration {run_config.config_path} updated."
+                    )
         elif isinstance(run_config, SigningCmd):
             sign_main(run_config)
     except OpensighubError as e:

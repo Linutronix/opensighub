@@ -2,6 +2,8 @@
 #
 # SPDX-License-Identifier: 0BSD
 
+import logging
+
 import pytest
 import yaml
 
@@ -355,3 +357,14 @@ def test_config_create_missing_top_level_fields(data):
 def test_config_missing_key():
     with pytest.raises(OpensighubError, match="Config entry 'acme-unknown' missing or unknown"):
         Config.from_dict({"signing-keys": {}, "swu": {"key": "acme-unknown"}})
+
+
+def test_config_digest(tmp_path):
+    config = Config.from_dict({}, source=tmp_path / "config.yaml")
+    loaded = config.digest
+    assert Config.from_dict({}).digest == loaded
+    config.log_level = logging.DEBUG
+    assert config.digest != loaded
+    assert config.saved_digest is None
+    config.save()
+    assert config.saved_digest == config.digest

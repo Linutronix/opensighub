@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import hashlib
 import logging
 from collections.abc import Sequence
 from dataclasses import InitVar, dataclass, field
@@ -274,6 +275,7 @@ class Config:
     optee_ta: RawSigningCfg | None
     rpi: RawSigningCfg | None
     _source: Path | None = field(default=None, compare=False, repr=False)
+    saved_digest: str | None = field(default=None, init=False, compare=False, repr=False)
 
     @classmethod
     def from_dict(cls, data: dict, source: Path | None = None):
@@ -358,11 +360,20 @@ class Config:
             data["rpi"] = self.rpi.to_dict()
         return data
 
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(self._serialize().encode()).hexdigest()
+
+    def _serialize(self) -> str:
+        return yaml.safe_dump(self.to_dict(), sort_keys=False)
+
     def save(self) -> None:
         if self._source is None:
             raise OpensighubError("Config has no source path to save to")
         self._source.parent.mkdir(parents=True, exist_ok=True)
-        self._source.write_text(yaml.safe_dump(self.to_dict(), sort_keys=False))
+        data = self._serialize()
+        self._source.write_text(data)
+        self.saved_digest = hashlib.sha256(data.encode()).hexdigest()
 
     def add_signing_key(self, key_id: str, pkcs11_uri: str) -> None:
         self.signing_keys[key_id] = SigningKey(pkcs11_uri=pkcs11_uri, cfg_id_init=key_id)
