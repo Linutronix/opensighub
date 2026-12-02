@@ -59,15 +59,14 @@ openssl x509 -req -in myos1.csr -CA ca.crt -CAkey ca.key \
 
 ## 4. Import the issued certificate
 
-`opensighub setup importcert` matches the certificate to its key
-automatically, by comparing public key hashes. `--key-id` is only needed to
-override that lookup.
+`opensighub setup importcert` checks that the certificate contains the public
+key of the given key.
 
 The imported certificate replaces the self-signed placeholder from step 1.
 Confirm the overwrite:
 
 ```
-opensighub setup importcert myos1.pem
+opensighub setup importcert myos1 myos1.pem
 opensighub: overwrite 'certificate for key 'myos1' on token 'opensighub-local'' (y/n)? y
 Importing certificate for key 'myos1'
 Certificate imported for key 'myos1'.

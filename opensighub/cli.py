@@ -287,7 +287,7 @@ class UnassignCmd(BaseCmd):
 @dataclass
 class ImportCertCmd(BaseCmd):
     cert_path: Path
-    key_id: str | None
+    key_id: str
 
 
 @dataclass
@@ -757,17 +757,15 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
         help="Import a CA-issued certificate for a signing key.",
         description="Imports a certificate onto the key's token and registers it in configuration.",
     )
+    importcert_key_id_arg = importcert_parser.add_argument(
+        "key_id",
+        type=_key_id,
+        help="ID of the key in config.yaml's signing-keys section the certificate belongs to.",
+    )
     importcert_parser.add_argument(
         "cert_path",
         type=Path,
         help="Path to the PEM encoded certificate to import.",
-    )
-    importcert_key_id_arg = importcert_parser.add_argument(
-        "--key-id",
-        default=None,
-        type=_key_id,
-        help="ID of the associated signing key in configuration. If omitted, a key is matched automatically "
-        "by comparing public key hashes.",
     )
     exportcert_parser = setup_sub_parsers.add_parser(
         "exportcert",
