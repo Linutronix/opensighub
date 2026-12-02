@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from opensighub.config import RawSigningCfg, SigningKey
+from opensighub.secret import SecretList
 from opensighub.util import (
     BasicConstraints,
     KeyProperties,
@@ -50,7 +51,7 @@ class OpenSSL:
                 cls._encode_subject(subject),
                 *(["-addext", f"extendedKeyUsage={','.join(purpose)}"] if purpose else []),
                 "-key",
-                str(key_uri),
+                key_uri.secret_str(),
                 "-out",
                 str(csr_out),
             ],
@@ -75,9 +76,9 @@ class OpenSSL:
         """
         extensions = cls._encode_extensions(basic_constraints, purpose, signer_cert is None)
         signer_args = (
-            ["-key", str(signer_key_uri)]
+            ["-key", signer_key_uri.secret_str()]
             if signer_cert is None
-            else ["-CA", str(signer_cert), "-CAkey", str(signer_key_uri)]
+            else ["-CA", str(signer_cert), "-CAkey", signer_key_uri.secret_str()]
         )
         cls._run(
             [
@@ -105,7 +106,9 @@ class OpenSSL:
     def key_status(cls, pkcs11_uri: Pkcs11Uri) -> KeyStatus:
         try:
             result = subprocess.run(
-                ["openssl", "storeutl", "-provider", "pkcs11", str(pkcs11_uri)],
+                SecretList(
+                    ["openssl", "storeutl", "-provider", "pkcs11", pkcs11_uri.secret_str()]
+                ).unsafe,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
@@ -128,7 +131,7 @@ class OpenSSL:
                 "pkcs11",
                 "-pubin",
                 "-in",
-                str(pubkey_uri),
+                pubkey_uri.secret_str(),
                 "-pubout",
                 "-outform",
                 "DER",
@@ -150,7 +153,7 @@ class OpenSSL:
                 "pkcs11",
                 "-sign",
                 "-inkey",
-                str(key_uri),
+                key_uri.secret_str(),
                 *cls._encode_pkeyopts(config),
                 "-in",
                 str(digest),
@@ -236,18 +239,20 @@ class OpenSSL:
     ) -> subprocess.CompletedProcess[bytes]:
         try:
             result = subprocess.run(
-                ["openssl", *args],
+                SecretList(["openssl", *args]).unsafe,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=timeout,
-                check=True,
+                check=False,
                 start_new_session=True,
             )
-        except subprocess.CalledProcessError as e:
-            detail = e.stderr.decode().strip() if e.stderr else str(e)
-            raise OpensighubError(f"{failure}: {detail}") from e
-        except (OSError, subprocess.TimeoutExpired) as e:
+        except OSError as e:
             raise OpensighubError(f"{failure}: {e}") from e
+        except subprocess.TimeoutExpired as e:
+            raise OpensighubError(f"{failure}: timed out after {timeout} seconds") from e
+        if result.returncode != 0:
+            detail = result.stderr.decode().strip() or f"exit code {result.returncode}"
+            raise OpensighubError(f"{failure}: {detail}")
         if result.stderr:
             logger.debug(result.stderr.decode().strip())
         return result
@@ -387,17 +392,17 @@ class P11Kit:
         login_args = ["--login"] if login and uri.provides_pin() else []
         try:
             result = subprocess.run(
-                ["p11-kit", *args, *login_args, str(uri)],
+                SecretList(["p11-kit", *args, *login_args, uri.secret_str()]).unsafe,
                 input=uri.pin_source_content() if login else b"",
                 capture_output=True,
-                check=True,
+                check=False,
                 start_new_session=True,
             )
-        except subprocess.CalledProcessError as e:
-            detail = e.stderr.decode().strip() if e.stderr else str(e)
-            raise OpensighubError(f"{failure}: {detail}") from e
         except OSError as e:
             raise OpensighubError(f"{failure}: {e}") from e
+        if result.returncode != 0:
+            detail = result.stderr.decode().strip() or f"exit code {result.returncode}"
+            raise OpensighubError(f"{failure}: {detail}")
         if result.stderr:
             logger.debug(result.stderr.decode().strip())
         return result

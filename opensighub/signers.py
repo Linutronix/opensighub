@@ -30,6 +30,7 @@ from opensighub.config import (
     UefiSigningCfg,
 )
 from opensighub.publicobjects import PublicObjectCache
+from opensighub.secret import SecretList, SecretStr
 from opensighub.tools import OpenSSL
 from opensighub.util import (
     OpensighubError,
@@ -116,7 +117,7 @@ class UefiSign:
         key_uri, cert_uri = key_uri.to_private_cert_pair()
         certificate_file = self.public_objects[cert_uri]
         intermediates = [k.pkcs11_uri for k in self.config.key.intermediates()]
-        cmd = ["sbsign"]
+        cmd = SecretList(["sbsign"])
         if detached:
             cmd.append("--detached")
         cmd.extend(
@@ -124,7 +125,7 @@ class UefiSign:
                 "--engine",
                 "pkcs11",
                 "--key",
-                str(key_uri),
+                key_uri.secret_str(),
                 "--cert",
                 str(certificate_file),
                 *(
@@ -140,7 +141,7 @@ class UefiSign:
         logger.info("Sign UEFI binary %s", artifact)
         logger.debug("%s", " ".join([str(arg) for arg in cmd]))
         with tempfile.TemporaryDirectory() as tmp_working_dir:
-            subprocess.check_call(cmd, cwd=tmp_working_dir)
+            subprocess.check_call(cmd.unsafe, cwd=tmp_working_dir)
 
 
 class SwuSign:
@@ -177,7 +178,7 @@ class SwuSign:
         intermediates = [k.pkcs11_uri for k in self.config.key.intermediates()]
         sign_spec = [
             "CMS",
-            str(key_uri),
+            key_uri.secret_str(),
             str(certificate_file),
             *(
                 ["", str(self.public_objects.certificate_bundle(intermediates))]
@@ -185,24 +186,26 @@ class SwuSign:
                 else []
             ),
         ]
-        cmd = [
-            "swugenerator",
-            "-g",
-            "pkcs11",
-            "-f",
-            "engine",
-            "-k",
-            ",".join(sign_spec),
-            "-o",
-            str(signed_artifact.resolve()),
-            "sign",
-            "-i",
-            str(artifact.resolve()),
-        ]
+        cmd = SecretList(
+            [
+                "swugenerator",
+                "-g",
+                "pkcs11",
+                "-f",
+                "engine",
+                "-k",
+                SecretStr(",").join(sign_spec),
+                "-o",
+                str(signed_artifact.resolve()),
+                "sign",
+                "-i",
+                str(artifact.resolve()),
+            ]
+        )
         logger.info("Signing swu file %s", artifact)
         logger.debug("%s", " ".join([str(arg) for arg in cmd]))
         with tempfile.TemporaryDirectory() as tmp_working_dir:
-            subprocess.check_call(cmd, cwd=tmp_working_dir)
+            subprocess.check_call(cmd.unsafe, cwd=tmp_working_dir)
 
 
 class UefiVariableSign:
@@ -255,7 +258,7 @@ class UefiVariableSign:
         key_uri, cert_uri = key_uri.to_private_cert_pair()
         certificate_file = self.public_objects[cert_uri]
 
-        cmd = ["sbvarsign"]
+        cmd = SecretList(["sbvarsign"])
         attr_cmd_arg = []
         guid_cmd_arg = []
         if variable_name in self.config.variables:
@@ -268,7 +271,7 @@ class UefiVariableSign:
                 "--engine",
                 "pkcs11",
                 "--key",
-                str(key_uri),
+                key_uri.secret_str(),
                 "--cert",
                 str(certificate_file),
                 *attr_cmd_arg,
@@ -281,7 +284,7 @@ class UefiVariableSign:
         )
         logger.info("Sign data blob %s to UEFI authenticated variable %s", artifact, variable_name)
         logger.debug("%s", " ".join([str(arg) for arg in cmd]))
-        subprocess.check_call(cmd)
+        subprocess.check_call(cmd.unsafe)
 
 
 class LinuxModuleSign:
@@ -328,10 +331,10 @@ class LinuxModuleSign:
             artifact_copy = Path(tmp_dir_name) / "module.ko"
             move_detached_signature = None
             shutil.copyfile(artifact, artifact_copy)
-            cmd = ["sign-file"]
+            cmd = SecretList(["sign-file"])
             if detached:
                 cmd.append("-d")
-            cmd.extend(["sha512", str(key_uri), str(certificate_file), str(artifact_copy)])
+            cmd.extend(["sha512", key_uri.secret_str(), str(certificate_file), str(artifact_copy)])
             if not detached:
                 # custom destination is only supported for non-detached
                 cmd.append(str(signed_artifact))
@@ -339,7 +342,7 @@ class LinuxModuleSign:
                 move_detached_signature = Path(tmp_dir_name) / "module.ko.p7s"
             logger.info("Sign Linux Kernel Module %s", artifact)
             logger.debug("%s", " ".join([str(arg) for arg in cmd]))
-            subprocess.check_call(cmd, cwd=tmp_dir_name)
+            subprocess.check_call(cmd.unsafe, cwd=tmp_dir_name)
             if move_detached_signature:
                 shutil.move(move_detached_signature, signed_artifact)
 
@@ -507,8 +510,8 @@ class Hab4Sign:
                 csf_tmp_out,
                 srk_table,
                 self.srk_index,
-                str(self.csf_key.pkcs11_uri),
-                str(self.img_key.pkcs11_uri),
+                self.csf_key.pkcs11_uri.secret_str().unsafe,
+                self.img_key.pkcs11_uri.secret_str().unsafe,
                 auth_data_prefix,
             )
             cmd = ["cst", "-i", csf_tmp_out.name, "-o", str(csf_bin_out_path), "-b", "pkcs11"]

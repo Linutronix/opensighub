@@ -2,8 +2,12 @@
 #
 # SPDX-License-Identifier: 0BSD
 
+import subprocess
+
+import pytest
+
 from opensighub.tools import OpenSSL, P11Kit
-from opensighub.util import Pkcs11Object, Pkcs11Uri, Subject
+from opensighub.util import OpensighubError, Pkcs11Object, Pkcs11Uri, Subject
 
 
 def test_openssl_encode_subject_escapes():
@@ -40,3 +44,18 @@ Object: #3
         Pkcs11Object(cert, label="k", id="01"),
         Pkcs11Object(data),
     ]
+
+
+def test_openssl_gets_pin_value_and_errors_mask_it(subprocess_fake_run):
+    subprocess_fake_run.return_value = subprocess.CompletedProcess([], 1, b"", b"")
+    uri = Pkcs11Uri.try_parse("pkcs11:token=t;object=k?pin-value=1234")
+    with pytest.raises(OpensighubError) as e:
+        OpenSSL.pubkey_hash(uri)
+    assert (
+        "pkcs11:token=t;object=k;type=public?pin-value=1234"
+        in subprocess_fake_run.call_args.args[0]
+    )
+    assert str(e.value) == (
+        "Failed to read public key for 'pkcs11:token=t;object=k;type=public?pin-value=***': "
+        "exit code 1"
+    )

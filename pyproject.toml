@@ -53,7 +53,7 @@ markers = [
 line-length = 100
 
 [tool.ruff.lint.flake8-bugbear]
-extend-immutable-calls = ["opensighub.util.Pkcs11ObjectType"]
+extend-immutable-calls = ["opensighub.secret.SecretStr", "opensighub.util.Pkcs11ObjectType"]
 
 [tool.ruff.format]
 quote-style = "double"

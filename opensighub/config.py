@@ -48,7 +48,7 @@ class SigningKey:
         )
 
     def to_dict(self) -> dict:
-        data: dict = {"pkcs11_uri": str(self.pkcs11_uri)}
+        data: dict = {"pkcs11_uri": self.pkcs11_uri.secret_str().unsafe}
         if self.issuer is not None:
             data["issuer"] = self.issuer.cfg_id
         return data
