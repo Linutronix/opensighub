@@ -132,14 +132,16 @@ def test_setup_importcert_unknown_key_raises(unit_config, unknown_cert):
         setup_importcert(unit_config, unknown_cert, key_id="does-not-exist")
 
 
+def test_setup_importcert_multiple_certificates_raises(tmp_path, unit_config, unknown_cert):
+    bundle = tmp_path / "bundle.pem"
+    bundle.write_bytes(unknown_cert.read_bytes() * 2)
+    with pytest.raises(OpensighubError, match=f"'{bundle}' contains more than one certificate"):
+        setup_importcert(unit_config, bundle, key_id="acme-2025-uefi")
+
+
 def test_setup_importcert_missing_file_raises(tmp_path, unit_config):
     with pytest.raises(OpensighubError, match="not found"):
         setup_importcert(unit_config, tmp_path / "does-not-exist.pem", key_id="acme-2025-uefi")
-
-
-def test_setup_importcert_no_matching_key_raises(unit_config, unknown_cert):
-    with pytest.raises(OpensighubError, match="Certificate has no matching key"):
-        setup_importcert(unit_config, unknown_cert)
 
 
 @pytest.mark.integration
@@ -196,59 +198,6 @@ def test_setup_importcert_replaces_certificate(softhsm, unit_config, tmp_path, s
 
     status = get_key_info(unit_config, [KeyInfoColumn.STATUS], "importcert-integration-test")
     assert status[0][0] == "available"
-
-
-@pytest.mark.integration
-def test_setup_importcert_finds_matching_key_without_key_id(
-    softhsm, unit_config, tmp_path, sample_pin_file
-):
-    unit_config._source = tmp_path / "config.yaml"
-    setup_genkey(
-        unit_config,
-        "importcert-autodetect-test",
-        KeyProperties(),
-        token="SoftHSM",
-        pin_source=str(sample_pin_file),
-    )
-    key_uri = unit_config.signing_keys["importcert-autodetect-test"].pkcs11_uri
-
-    new_cert = tmp_path / "new-cert.pem"
-    subprocess.check_call(
-        [
-            "openssl",
-            "req",
-            "-provider",
-            "pkcs11",
-            "-new",
-            "-batch",
-            "-x509",
-            "-days",
-            "30",
-            "-subj",
-            "/CN=ca-issued-autodetect/",
-            "-key",
-            str(replace(key_uri, type="private")),
-            "-out",
-            str(new_cert),
-        ]
-    )
-
-    setup_importcert(unit_config, new_cert, force_overwrite=True)
-
-    cert_pem = subprocess.check_output(
-        [
-            "openssl",
-            "storeutl",
-            "-provider",
-            "pkcs11",
-            "-certs",
-            str(replace(key_uri, type="cert")),
-        ]
-    )
-    subject = subprocess.check_output(
-        ["openssl", "x509", "-noout", "-subject"], input=cert_pem
-    ).decode()
-    assert "ca-issued-autodetect" in subject
 
 
 @pytest.mark.integration
