@@ -313,17 +313,19 @@ class SignerPath(StrEnum):
     RPI = "rpi"
 
 
-PROFILE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
+IDENTIFIER_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
 DEFAULT_PROFILE = "default"
+
+
+def validate_identifier(kind: str, name: str) -> None:
+    if not IDENTIFIER_PATTERN.fullmatch(name):
+        raise ValueError(f"{kind} '{name}' may only contain letters, digits, '_', '.' and '-'")
 
 
 def check_profile_name(name: str) -> None:
     if name == DEFAULT_PROFILE:
         raise ValueError(f"profile name '{DEFAULT_PROFILE}' is reserved")
-    if not PROFILE_NAME_PATTERN.fullmatch(name):
-        raise ValueError(
-            f"profile name '{name}' may only contain letters, digits, '_', '.' and '-'"
-        )
+    validate_identifier("profile name", name)
 
 
 @dataclass(frozen=True)
@@ -543,6 +545,8 @@ class Config:
             k: PublicKeyCertificate.from_dict(k, v)
             for k, v in (data.get("trusted-certificates") or {}).items()
         }
+        for key_id in signing_keys:
+            validate_identifier("key ID", key_id)
         profiles_data = data.get("profiles") or {}
         for name in profiles_data:
             check_profile_name(name)
