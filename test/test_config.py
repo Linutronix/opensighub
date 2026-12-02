@@ -399,6 +399,12 @@ def test_signing_key_to_dict_excludes_ref():
     assert key.to_dict() == {"pkcs11_uri": "pkcs11:token=SoftHSM;object=x"}
 
 
+def test_signing_key_to_dict_keeps_pin_value():
+    uri = "pkcs11:token=SoftHSM;object=x?pin-value=1234"
+    key = SigningKey(pkcs11_uri=Pkcs11Uri.try_parse(uri), cfg_id_init="foo")
+    assert key.to_dict() == {"pkcs11_uri": uri}
+
+
 @pytest.mark.parametrize("data", [{}, {"signing-keys": None}])
 def test_config_create_missing_top_level_fields(data):
     cfg = Config.from_dict(data)

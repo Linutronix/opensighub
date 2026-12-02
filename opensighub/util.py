@@ -19,6 +19,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from cryptography.x509.oid import NameOID
 
+from opensighub.secret import SecretStr
+
 logger = logging.getLogger("opensighub")
 
 
@@ -54,6 +56,7 @@ class Pkcs11AttrCodec(Enum):
     DECIMAL = auto()
     VERSION = auto()
     OBJECT_TYPE = auto()
+    SECRET = auto()
 
     @property
     def grammar(self) -> str | None:
@@ -75,6 +78,8 @@ class Pkcs11AttrCodec(Enum):
                 return int(value)
             case Pkcs11AttrCodec.OBJECT_TYPE:
                 return Pkcs11ObjectType(value)
+            case Pkcs11AttrCodec.SECRET:
+                return SecretStr("***", unquote(value, errors="strict"))
             case _:
                 return unquote(value, errors="strict")
 
@@ -84,6 +89,8 @@ class Pkcs11AttrCodec(Enum):
                 return "".join(f"%{b:02X}" for b in value)
             case Pkcs11AttrCodec.DECIMAL:
                 return str(value)
+            case Pkcs11AttrCodec.SECRET:
+                return SecretStr("***", quote(value.unsafe, safe=unencoded_chars))
             case _:
                 return quote(value, safe=unencoded_chars)
 
@@ -129,7 +136,7 @@ class Pkcs11UriAttrs:
 
     def _format_attrs(self) -> list[str]:
         return [
-            f"{f.name.replace('_', '-')}={f.metadata['codec'].encode(value, self.unencoded_chars)}"
+            f.name.replace("_", "-") + "=" + f.metadata["codec"].encode(value, self.unencoded_chars)
             for f in fields(self)
             if "codec" in f.metadata and (value := getattr(self, f.name)) is not None
         ]
@@ -142,7 +149,7 @@ class Pkcs11UriQattr(Pkcs11UriAttrs):
     value_pattern = re.compile(rf"(?:[{re.escape(unencoded_chars)}]|%[0-9a-fA-F]{{2}})*")
 
     pin_source: str | None = Pkcs11AttrCodec.TEXT.attr()
-    pin_value: str | None = Pkcs11AttrCodec.TEXT.attr()
+    pin_value: SecretStr | None = Pkcs11AttrCodec.SECRET.attr()
     module_name: str | None = Pkcs11AttrCodec.TEXT.attr()
     module_path: str | None = Pkcs11AttrCodec.TEXT.attr()
 
@@ -210,10 +217,15 @@ class Pkcs11Uri(Pkcs11UriAttrs):
             self.qattr.pin_source is not None or self.qattr.pin_value is not None
         )
 
-    def __str__(self):
-        path = self._format_attrs()
-        query = self.qattr._format_attrs() if self.qattr else []
-        return f"pkcs11:{';'.join(path)}" + (f"?{'&'.join(query)}" if query else "")
+    def __str__(self) -> str:
+        return str(self.secret_str())
+
+    def secret_str(self) -> SecretStr:
+        """The URI with pin-value masked, and in full through unsafe."""
+        uri = "pkcs11:" + SecretStr(";").join(self._format_attrs())
+        if self.qattr is not None and (query := self.qattr._format_attrs()):
+            uri += "?" + SecretStr("&").join(query)
+        return uri
 
 
 @dataclass
