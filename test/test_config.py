@@ -420,6 +420,13 @@ def test_config_invalid_profile_name_raises(profiles_config_dict, name):
         Config.from_dict(profiles_config_dict)
 
 
+def test_config_invalid_key_id_raises(profiles_config_dict):
+    keys = profiles_config_dict["signing-keys"]
+    keys["../x"] = keys["product1-key"]
+    with pytest.raises(OpensighubError, match="Invalid config: key ID '../x' "):
+        Config.from_dict(profiles_config_dict)
+
+
 def test_remove_signing_key_clears_all_profiles(profiles_config_dict):
     cfg = Config.from_dict(profiles_config_dict)
     cfg.remove_signing_key("product1-key")
