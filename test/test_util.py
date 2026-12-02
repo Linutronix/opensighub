@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from opensighub.secret import SecretStr
 from opensighub.tools import P11Kit
 from opensighub.util import (
     BasicConstraints,
@@ -96,7 +97,7 @@ def test_pkcs11uri_parse_invalid(uri):
     ],
 )
 def test_pkcs11uri_roundtrip(uri):
-    assert str(Pkcs11Uri.try_parse(uri)) == uri
+    assert Pkcs11Uri.try_parse(uri).secret_str().unsafe == uri
 
 
 def test_pkcs11uri_parse_decodes():
@@ -104,7 +105,7 @@ def test_pkcs11uri_parse_decodes():
     assert p.object == "my key"
     assert p.id == b"\xfe\x02"
     assert p.slot_id == 7
-    assert p.qattr.pin_value == "a b"
+    assert p.qattr.pin_value.unsafe == "a b"
 
 
 def test_pkcs11uri_unparse_encodes():
@@ -112,13 +113,20 @@ def test_pkcs11uri_unparse_encodes():
         object="a;b/c ä",
         id=b"\x00\xff",
         slot_id=3,
-        qattr=Pkcs11UriQattr(pin_source="/my dir/pin", pin_value="x&y#z"),
+        qattr=Pkcs11UriQattr(pin_source="/my dir/pin", pin_value=SecretStr("x&y#z", masked="***")),
     )
     assert (
-        str(p) == "pkcs11:object=a%3Bb%2Fc%20%C3%A4;id=%00%FF;slot-id=3"
+        p.secret_str().unsafe == "pkcs11:object=a%3Bb%2Fc%20%C3%A4;id=%00%FF;slot-id=3"
         "?pin-source=/my%20dir/pin&pin-value=x%26y%23z"
     )
-    assert Pkcs11Uri.try_parse(str(p)) == p
+    assert Pkcs11Uri.try_parse(p.secret_str().unsafe) == p
+
+
+def test_pkcs11uri_masks_pin_value():
+    p = Pkcs11Uri.try_parse("pkcs11:token=a?pin-source=/pin&pin-value=1234")
+    assert str(p) == "pkcs11:token=a?pin-source=/pin&pin-value=***"
+    assert f"'{p}'" == "'pkcs11:token=a?pin-source=/pin&pin-value=***'"
+    assert "1234" not in repr(p)
 
 
 def test_pkcs11uri_pin_source_pct_decoded(tmp_path):
@@ -158,7 +166,7 @@ def test_pkcs11_to_private_cert_pair():
     ("qattr", "login"),
     [
         (Pkcs11UriQattr(pin_source="/dev/null"), True),
-        (Pkcs11UriQattr(pin_value="1234"), True),
+        (Pkcs11UriQattr(pin_value=SecretStr("1234", masked="***")), True),
         (Pkcs11UriQattr(), False),
         (None, False),
     ],
