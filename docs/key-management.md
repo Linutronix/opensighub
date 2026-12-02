@@ -33,17 +33,15 @@ key for both swupdate and UEFI signing:
 
 ```
 opensighub setup genkey --key-id myos1 --type rsa --use-for swu,uefi
-Generating key on pkcs11:token=opensighub-local?pin-source=/home/user/.local/share/opensighub/pin
-Generating certificate for myos1
-Import certificate to pkcs11:token=opensighub-local?pin-source=/home/user/.local/share/opensighub/pin
-Key 'myos1' generated and entered in /home/user/.config/opensighub/config.yaml.
+Key 'myos1' with self-signed certificate created on token 'opensighub-local'.
+Configuration /home/user/.config/opensighub/config.yaml updated.
 ```
 
 ## 2. Generate a certificate signing request
 
 ```
 opensighub setup csr --purpose codeSigning --common-name "myos" myos1
-Generating CSR for key 'myos1' at myos1.csr
+CSR for key 'myos1' written to myos1.csr.
 ```
 
 ## 3. Get the CSR signed
@@ -95,5 +93,5 @@ longer needed:
 opensighub setup delkey myos1
 Certificate 'myos1' deleted from opensighub-local.
 Key 'myos1' deleted from opensighub-local.
-Key 'myos1' removed from /home/user/.config/opensighub/config.yaml.
+Configuration /home/user/.config/opensighub/config.yaml updated.
 ```
