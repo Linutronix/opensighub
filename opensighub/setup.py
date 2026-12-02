@@ -367,7 +367,7 @@ def setup_delkey(config: Config, key_id: str, assume_yes: bool = False) -> None:
 def setup_importcert(
     config: Config,
     cert_path: Path,
-    key_id: str | None = None,
+    key_id: str,
     force_overwrite: bool = False,
 ) -> None:
     raise_if_tool_missing("p11-kit", "openssl")
@@ -375,21 +375,10 @@ def setup_importcert(
     if not cert_path.exists():
         raise OpensighubError(f"Certificate file '{cert_path}' not found")
 
-    if key_id is not None:
-        if key_id not in config.signing_keys:
-            raise OpensighubError(f"Signing key '{key_id}' not configured")
-    else:
-        cert_hash = x509_cert_pubkey_hash(cert_path)
-        key_info = get_key_info(config, [KeyInfoColumn.KEYID, KeyInfoColumn.PUBKEY_HASH])
-        matches = [row[0] for row in key_info if row[1] == cert_hash]
-        if not matches:
-            raise OpensighubError("Certificate has no matching key")
-        if len(matches) > 1:
-            raise OpensighubError(
-                f"Multiple configured keys match this certificate: {', '.join(matches)}. "
-                "Use --key-id to disambiguate."
-            )
-        key_id = matches[0]
+    if key_id not in config.signing_keys:
+        raise OpensighubError(f"Signing key '{key_id}' not configured")
+    if cert_path.read_bytes().count(b"-----BEGIN CERTIFICATE-----") > 1:
+        raise OpensighubError(f"'{cert_path}' contains more than one certificate")
 
     key_uri = config.signing_keys[key_id].pkcs11_uri
     _validate_cert_binding(config.signing_keys[key_id], cert_path)
