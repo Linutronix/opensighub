@@ -141,7 +141,9 @@ class UefiSign:
         logger.info("Sign UEFI binary %s", artifact)
         logger.debug("%s", " ".join([str(arg) for arg in cmd]))
         with tempfile.TemporaryDirectory() as tmp_working_dir:
-            subprocess.check_call(cmd.unsafe, cwd=tmp_working_dir)
+            returncode = subprocess.call(cmd.unsafe, cwd=tmp_working_dir)
+            if returncode != 0:
+                raise OpensighubError(f"sbsign failed with exit code {returncode}")
 
 
 class SwuSign:
@@ -205,7 +207,9 @@ class SwuSign:
         logger.info("Signing swu file %s", artifact)
         logger.debug("%s", " ".join([str(arg) for arg in cmd]))
         with tempfile.TemporaryDirectory() as tmp_working_dir:
-            subprocess.check_call(cmd.unsafe, cwd=tmp_working_dir)
+            returncode = subprocess.call(cmd.unsafe, cwd=tmp_working_dir)
+            if returncode != 0:
+                raise OpensighubError(f"swugenerator failed with exit code {returncode}")
 
 
 class UefiVariableSign:
@@ -284,7 +288,9 @@ class UefiVariableSign:
         )
         logger.info("Sign data blob %s to UEFI authenticated variable %s", artifact, variable_name)
         logger.debug("%s", " ".join([str(arg) for arg in cmd]))
-        subprocess.check_call(cmd.unsafe)
+        returncode = subprocess.call(cmd.unsafe)
+        if returncode != 0:
+            raise OpensighubError(f"sbvarsign failed with exit code {returncode}")
 
 
 class LinuxModuleSign:
@@ -342,7 +348,9 @@ class LinuxModuleSign:
                 move_detached_signature = Path(tmp_dir_name) / "module.ko.p7s"
             logger.info("Sign Linux Kernel Module %s", artifact)
             logger.debug("%s", " ".join([str(arg) for arg in cmd]))
-            subprocess.check_call(cmd.unsafe, cwd=tmp_dir_name)
+            returncode = subprocess.call(cmd.unsafe, cwd=tmp_dir_name)
+            if returncode != 0:
+                raise OpensighubError(f"sign-file failed with exit code {returncode}")
             if move_detached_signature:
                 shutil.move(move_detached_signature, signed_artifact)
 
@@ -419,7 +427,9 @@ class Hab4Sign:
         ]
         logger.info("Generate HAB4 SRK table from certificates")
         logger.debug("%s", " ".join([str(arg) for arg in cmd]))
-        subprocess.check_call(cmd, env=env)
+        returncode = subprocess.call(cmd, env=env)
+        if returncode != 0:
+            raise OpensighubError(f"srktool failed with exit code {returncode}")
         return table_bin_outfile
 
     @staticmethod
@@ -517,7 +527,9 @@ class Hab4Sign:
             cmd = ["cst", "-i", csf_tmp_out.name, "-o", str(csf_bin_out_path), "-b", "pkcs11"]
             logger.info("Sign HAB4 command sequence file %s", csf_txt_in_path)
             logger.debug("%s", " ".join([str(arg) for arg in cmd]))
-            subprocess.check_call(cmd, cwd=tmp_working_dir_path)
+            returncode = subprocess.call(cmd, cwd=tmp_working_dir_path)
+            if returncode != 0:
+                raise OpensighubError(f"cst failed with exit code {returncode}")
 
 
 class RawSign:
@@ -598,7 +610,9 @@ class OpteeTaSign(RawSign):
             ]
             if ta_ver is not None:
                 cmd_digest += ["--ta-version", str(ta_ver)]
-            subprocess.check_call(cmd_digest)
+            returncode = subprocess.call(cmd_digest)
+            if returncode != 0:
+                raise OpensighubError(f"sign_encrypt.py failed with exit code {returncode}")
 
             # 2) Decode base64 payload
             dig_b64 = dig_file.read_bytes()
@@ -676,7 +690,9 @@ class RpiEepromSign(RawSign):
                 str(bootcode_prep),
             ]
 
-            subprocess.check_call(cmd_sign_bootcode)
+            returncode = subprocess.call(cmd_sign_bootcode)
+            if returncode != 0:
+                raise OpensighubError(f"rpi-sign-bootcode failed with exit code {returncode}")
 
             super().digest(bootcode_prep, digest_bin)
             super().sign_digest(digest_bin, signature)
