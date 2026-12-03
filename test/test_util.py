@@ -3,12 +3,13 @@
 # SPDX-License-Identifier: 0BSD
 
 import re
+import sys
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from opensighub.secret import SecretStr
+from opensighub.secret import SecretList, SecretStr
 from opensighub.tools import P11Kit
 from opensighub.util import (
     BasicConstraints,
@@ -18,6 +19,7 @@ from opensighub.util import (
     Pkcs11ObjectType,
     Pkcs11Uri,
     Pkcs11UriQattr,
+    run_tool,
     x509_load,
 )
 
@@ -277,3 +279,15 @@ def test_x509_load_rejects_non_certificates(data):
 def test_basic_constraints_pathlen_requires_ca():
     with pytest.raises(OpensighubError, match="pathlen is only valid for a CA certificate"):
         BasicConstraints(pathlen=1)
+
+
+def test_run_tool_masks_secrets_and_wraps_errors(capfd):
+    script = "import sys; print(sys.argv[1], file=sys.stderr); sys.exit(3)"
+    cmd = SecretList([sys.executable, "-c", script, "x" + SecretStr("1234", masked="***")])
+    with pytest.raises(OpensighubError) as e:
+        run_tool(cmd)
+    assert "exit code 3" in str(e.value)
+    err = capfd.readouterr().err
+    assert "x***" in err and "1234" not in err
+    with pytest.raises(OpensighubError, match="not-a-tool failed"):
+        run_tool(["/nonexistent/not-a-tool"])
