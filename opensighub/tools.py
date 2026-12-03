@@ -238,8 +238,9 @@ class OpenSSL:
         args: Sequence[str], failure: str, timeout: float | None = None
     ) -> subprocess.CompletedProcess[bytes]:
         try:
+            cmd = SecretList(["openssl", *args])
             result = subprocess.run(
-                SecretList(["openssl", *args]).unsafe,
+                cmd.unsafe,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=timeout,
@@ -251,10 +252,10 @@ class OpenSSL:
         except subprocess.TimeoutExpired as e:
             raise OpensighubError(f"{failure}: timed out after {timeout} seconds") from e
         if result.returncode != 0:
-            detail = result.stderr.decode().strip() or f"exit code {result.returncode}"
+            detail = cmd.redact(result.stderr.decode().strip()) or f"exit code {result.returncode}"
             raise OpensighubError(f"{failure}: {detail}")
         if result.stderr:
-            logger.debug(result.stderr.decode().strip())
+            logger.debug(cmd.redact(result.stderr.decode().strip()))
         return result
 
 
@@ -391,8 +392,9 @@ class P11Kit:
         """Run p11-kit on uri. With login, log in with the PIN of uri if it provides one."""
         login_args = ["--login"] if login and uri.provides_pin() else []
         try:
+            cmd = SecretList(["p11-kit", *args, *login_args, uri.secret_str()])
             result = subprocess.run(
-                SecretList(["p11-kit", *args, *login_args, uri.secret_str()]).unsafe,
+                cmd.unsafe,
                 input=uri.pin_source_content() if login else b"",
                 capture_output=True,
                 check=False,
@@ -401,8 +403,8 @@ class P11Kit:
         except OSError as e:
             raise OpensighubError(f"{failure}: {e}") from e
         if result.returncode != 0:
-            detail = result.stderr.decode().strip() or f"exit code {result.returncode}"
+            detail = cmd.redact(result.stderr.decode().strip()) or f"exit code {result.returncode}"
             raise OpensighubError(f"{failure}: {detail}")
         if result.stderr:
-            logger.debug(result.stderr.decode().strip())
+            logger.debug(cmd.redact(result.stderr.decode().strip()))
         return result
