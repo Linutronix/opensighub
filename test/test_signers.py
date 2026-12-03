@@ -312,7 +312,6 @@ def test_swu_sign(softhsm_shared, integration_config, swu_file, tmp_path):
 
 
 @pytest.mark.integration
-@pytest.mark.xfail(strict=True, reason="redact misses the URI that swugenerator splits off")
 def test_swu_sign_masks_pin_value_in_tool_errors(
     softhsm_shared, integration_config, swu_file, tmp_path, capsys
 ):

@@ -27,9 +27,16 @@ def test_secret_str_keeps_secret_through_add_and_join():
     assert joined.unsafe == "a;pin-value=1234&x"
 
 
+def test_secret_str_atomic_secrets():
+    assert SecretStr(";").atomic_secrets == frozenset()
+    joined = SecretStr(";").join(["a", "k=" + SecretStr("1234", masked="***")])
+    assert joined.atomic_secrets == {("1234", "***")}
+
+
 def test_secret_str_pickle():
-    restored = pickle.loads(pickle.dumps(SecretStr("1234", masked="***")))
-    assert (restored, restored.unsafe) == ("***", "1234")
+    restored = pickle.loads(pickle.dumps("k=" + SecretStr("1234", masked="***")))
+    assert (restored, restored.unsafe) == ("k=***", "k=1234")
+    assert restored.atomic_secrets == {("1234", "***")}
 
 
 def test_secret_list():
@@ -46,5 +53,5 @@ def test_secret_list_masks_command_in_subprocess_errors():
 
 
 def test_secret_list_redact():
-    cmd = SecretList(["tool", "k?" + SecretStr("1234", masked="***")])
+    cmd = SecretList(["tool", SecretStr(",").join(["CMS", "k?" + SecretStr("1234", masked="***")])])
     assert cmd.redact("cannot open k?1234: denied") == "cannot open k?***: denied"
