@@ -221,8 +221,8 @@ guide](https://p11-glue.github.io/p11-glue/p11-kit/manual/pkcs11-conf.html#confi
 | OpenSSL | All backends eventually call into libssl; forwards to an HSM via the engine API (deprecated) or the newer provider API. | openssl, libssl3 |
 | GnuTLS | `p11tool` downloads public key certificates from a PKCS#11 module for use during signing. | gnutls-bin |
 | p11-kit | Default PKCS#11 module (`libp11-kit.so.0`) loaded by libp11 and pkcs11-provider; also used directly by `opensighub setup`. | libp11-kit0, p11-kit-modules |
-| libp11 (OpenSC) | `libengine-pkcs11-openssl` provides the OpenSSL engine used for raw RSA signing (OPTEE TA, RPi) and, on older toolchains, for other backends. | libengine-pkcs11-openssl |
-| pkcs11-provider | Newer sbsign/sign-file versions use OpenSSL's provider API instead of the engine API. | pkcs11-provider |
+| libp11 (OpenSC) | `libengine-pkcs11-openssl` provides the OpenSSL engine used by other backends on older toolchains. | libengine-pkcs11-openssl |
+| pkcs11-provider | Raw RSA signing (OPTEE TA, RPi) and newer sbsign/sign-file versions use OpenSSL's provider API instead of the engine API. | pkcs11-provider |
 | SoftHSM v2 | Emulates an HSM, used by `opensighub setup` and for testing. | softhsm2 |
 | swugenerator | Backs SwuSign (swupdate `.swu` files); version 0.6-1 or higher required. | swugenerator (trixie's main archive only has 0.4-1; use trixie-backports or pip) |
 | sign_encrypt.py | Backs OpteeTaSign (OPTEE trusted applications); found under `optee_source/scripts/` in an OP-TEE checkout. | not packaged, ships with OP-TEE |

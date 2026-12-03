@@ -129,10 +129,8 @@ class OpenSSL:
         cls._run(
             [
                 "pkeyutl",
-                "-engine",
+                "-provider",
                 "pkcs11",
-                "-keyform",
-                "engine",
                 "-sign",
                 "-inkey",
                 str(key_uri),
