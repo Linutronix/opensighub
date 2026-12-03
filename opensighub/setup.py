@@ -342,6 +342,6 @@ def get_key_info(
         return [KEY_INFO_COLUMNS[column](k, config.signing_keys[k]) for column in columns]
 
     if _PARALLELIZABLE_COLUMNS & set(columns) and len(key_ids) > 1:
-        with ThreadPoolExecutor(max_workers=len(key_ids)) as pool:
+        with ThreadPoolExecutor() as pool:
             return list(pool.map(row, key_ids))
     return [row(k) for k in key_ids]
