@@ -8,7 +8,12 @@ SPDX-License-Identifier: 0BSD
 
 This project is maintained by:
 
-[![Linutronix](https://raw.githubusercontent.com/Linutronix/.github/master/images/lx_logo_padded.png)](https://www.linutronix.de)
+<a href="https://www.linutronix.de">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Linutronix/.github/master/images/lx_logo_w.png">
+    <img alt="Linutronix" width="33%" src="https://raw.githubusercontent.com/Linutronix/.github/master/images/lx_logo.png">
+  </picture>
+</a>
 
 # Overview
 
