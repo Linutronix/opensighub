@@ -7,6 +7,9 @@ import logging
 import re
 import shutil
 import string
+import subprocess
+import sys
+from collections.abc import Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
 from enum import Enum, StrEnum, auto
@@ -19,7 +22,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from cryptography.x509.oid import NameOID
 
-from opensighub.secret import SecretStr
+from opensighub.secret import SecretList, SecretStr
 
 logger = logging.getLogger("opensighub")
 
@@ -36,6 +39,27 @@ def missing_tools(*tools: str) -> list[str]:
 def raise_if_tool_missing(*tools: str) -> None:
     if missing := missing_tools(*tools):
         raise OpensighubError(f"{', '.join(missing)} not installed in PATH")
+
+
+def run_tool(cmd: SecretList | Sequence[str], **kwargs) -> None:
+    """Run an external tool, raising OpensighubError on failure.
+
+    The tool's stderr is passed on with secrets of cmd masked. Neither the command line nor
+    secrets end up in tracebacks or messages.
+    """
+    secret_cmd = cmd if isinstance(cmd, SecretList) else SecretList(cmd)
+    name = Path(secret_cmd[0]).name
+    if name.startswith("python") and len(secret_cmd) > 1:
+        name = Path(secret_cmd[1]).name
+    try:
+        result = subprocess.run(secret_cmd.unsafe, check=False, stderr=subprocess.PIPE, **kwargs)
+    except OSError as e:
+        raise OpensighubError(f"{name} failed: {e}") from e
+    if result.stderr:
+        sys.stderr.write(secret_cmd.redact(result.stderr.decode(errors="replace")))
+        sys.stderr.flush()
+    if result.returncode != 0:
+        raise OpensighubError(f"{name} failed with exit code {result.returncode}")
 
 
 class Pkcs11ObjectType(StrEnum):
