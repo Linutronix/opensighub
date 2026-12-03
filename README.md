@@ -13,15 +13,17 @@ This project is maintained by:
 # Overview
 
 OpenSigHub signs boot and operating system artifacts like UEFI Secure Boot,
-NXP HAB4 or swupdate files.
+NXP HAB4 or swupdate files, and manages the related PKI.
 
 Signing operations are performed through PKCS#11 for generic HSM integration.
 
 It supports two modes of operation:
-- High-level mode to sign Debian packages following the
+- Artifact mode: Sign artifacts in their native signature format, e.g. UEFI
+  binaries with Authenticode.
+- Package mode: Sign Debian packages following the
   [Debian packaging convention for Secure Boot signing](https://wiki.debian.org/SecureBoot/Discussion).
-  These are recipes how to sign multiple files using different signers at once.
-- Low-level mode, to sign a single artifact with a specific signer.
+  The package includes recipes for signing multiple files using different
+  signers at once.
 
 ## Quick Start
 
@@ -32,15 +34,16 @@ pipx install opensighub
 Install system dependencies (Debian/Ubuntu)
 
 ```
-sudo apt install softhsm2 p11-kit libengine-pkcs11-openssl sbsigntool \
-     devscripts dpkg-dev
+sudo apt install softhsm2 p11-kit pkcs11-provider libengine-pkcs11-openssl \
+     sbsigntool devscripts dpkg-dev sbuild
 ```
 
-Set up configuration for user-local SoftHSM token and keys test key in it
+Set up a user-local SoftHSM token, a CA and a signing key issued by it
 
 ```
 opensighub setup softhsm
-opensighub setup genkey
+opensighub setup genkey --key-id acme-ca --ca
+opensighub setup genkey --key-id acme-uefi --issuer acme-ca --use-for uefi
 ```
 
 Sign systemd-boot from the Debian archive with your own key
