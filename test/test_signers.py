@@ -3,12 +3,14 @@
 # SPDX-License-Identifier: 0BSD
 
 import subprocess
+from dataclasses import replace
 
 import pytest
 
 from opensighub.cli import UefiVarSignCmd, sign_main
 from opensighub.config import Config, Hab4SigningCfg, RawSigningCfg, SigningKey, UefiSigningCfg
 from opensighub.publicobjects import PublicObjectCache
+from opensighub.secret import SecretStr
 from opensighub.setup import QualifiedSignerPath, setup_exportcert, setup_genkey
 from opensighub.signers import (
     Hab4Sign,
@@ -24,7 +26,13 @@ from opensighub.signers import (
     UefiVariableSign,
     UefiVariableSignJob,
 )
-from opensighub.util import BasicConstraints, KeyProperties, OpensighubError, Pkcs11Uri
+from opensighub.util import (
+    BasicConstraints,
+    KeyProperties,
+    OpensighubError,
+    Pkcs11Uri,
+    Pkcs11UriQattr,
+)
 
 
 @pytest.mark.integration
@@ -301,6 +309,26 @@ def test_swu_sign(softhsm_shared, integration_config, swu_file, tmp_path):
         swu_signer = SwuSign(cc, integration_config.swu.verified())
         swu_signer.sign(swu_file, sig_dest)
         assert sig_dest.is_file()
+
+
+@pytest.mark.integration
+@pytest.mark.xfail(strict=True, reason="redact misses the URI that swugenerator splits off")
+def test_swu_sign_masks_pin_value_in_tool_errors(
+    softhsm_shared, integration_config, swu_file, tmp_path, capsys
+):
+    key = integration_config.swu.key
+    qattr = Pkcs11UriQattr(pin_value=SecretStr("98765", masked="***"))
+    swu = replace(
+        integration_config.swu, key=replace(key, pkcs11_uri=replace(key.pkcs11_uri, qattr=qattr))
+    )
+    with (
+        PublicObjectCache() as cc,
+        pytest.raises(OpensighubError, match="swugenerator failed"),
+    ):
+        SwuSign(cc, swu.verified()).sign(swu_file, tmp_path / "sign.swu")
+    stderr = capsys.readouterr().err
+    assert "pin-value=***" in stderr
+    assert "98765" not in stderr
 
 
 def test_signing_pool_raises_error_of_unready_signer(tmp_path):
