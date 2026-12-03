@@ -59,3 +59,13 @@ def test_openssl_gets_pin_value_and_errors_mask_it(subprocess_fake_run):
         "Failed to read public key for 'pkcs11:token=t;object=k;type=public?pin-value=***': "
         "exit code 1"
     )
+
+
+def test_openssl_error_redacts_pin_from_stderr(subprocess_fake_run):
+    stderr = b"Could not open store pkcs11:token=t;object=k;type=public?pin-value=1234"
+    subprocess_fake_run.return_value = subprocess.CompletedProcess([], 1, b"", stderr)
+    uri = Pkcs11Uri.try_parse("pkcs11:token=t;object=k?pin-value=1234")
+    with pytest.raises(OpensighubError) as e:
+        OpenSSL.pubkey_hash(uri)
+    assert "1234" not in str(e.value)
+    assert "pin-value=***" in str(e.value)

@@ -54,6 +54,17 @@ class SecretList(list[str]):
     for command execution, and the masked content is needed for logging.
     """
 
+    def redact(self, text: str) -> str:
+        """Replace every secret that occurs in text by its masked form."""
+        secrets = {
+            (item.unsafe, str.__str__(item))
+            for item in self
+            if isinstance(item, SecretStr) and item.unsafe != str.__str__(item)
+        }
+        for plain, masked in sorted(secrets, key=lambda s: len(s[0]), reverse=True):
+            text = text.replace(plain, masked)
+        return text
+
     class Unmasked(list[str]):
         """Shows secrets of SecretStrs, but hides them in repr() for tracebacks and debugging."""
 

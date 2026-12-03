@@ -43,3 +43,8 @@ def test_secret_list_masks_command_in_subprocess_errors():
     with pytest.raises(subprocess.CalledProcessError) as e:
         subprocess.run(cmd.unsafe, check=True)
     assert str(e.value) == f"Command '{[*cmd[:3], '***']}' returned non-zero exit status 3."
+
+
+def test_secret_list_redact():
+    cmd = SecretList(["tool", "k?" + SecretStr("***", "1234")])
+    assert cmd.redact("cannot open k?1234: denied") == "cannot open k?***: denied"
