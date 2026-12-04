@@ -18,23 +18,29 @@ Every subcommand shares `-c/--config` (default:
 (default: current directory). Run `opensighub <command> --help` for the full option
 list and examples of each; only a summary is given here.
 
-- `opensighub debsign TEMPLATE...` — the high-level Debian workflow described below:
-  download one or more `*-signed-template` packages plus their dependencies,
-  sign the files they list, and write out a signed source package tree per
-  template.
-- `opensighub efibinarysign BINARY...` — sign (U)EFI PE/COFF binaries with sbsign.
-  By default the signature is embedded (a directly bootable/verifiable
-  binary); with `--detached` a `.sig` file is produced instead.
-- `opensighub uefivarsign NAME:BLOB...` — sign an arbitrary data blob as a UEFI
-  authenticated variable with sbvarsign, e.g. for `db`/`dbx`/`KEK`/`PK`
-  updates.
-- `opensighub swusign FILE` — sign or resign a swupdate `.swu` file.
-- `opensighub setup softhsm` — set up an isolated, user-local SoftHSM token,
-  for the quickstart. Not meant for production keys.
-- `opensighub setup genkey` / `setup csr` / `setup importcert` / `setup delkey` —
-  generate, request a certificate for, install a certificate on, and retire
-  a production signing key. See the [Key Management
-  Workflow](key-management.md) for the full walkthrough.
+- `opensighub debsign TEMPLATE...` runs the Debian workflow described below.
+  It downloads one or more `*-signed-template` packages and their
+  dependencies, signs the files they list and writes a signed source package
+  tree per template.
+- `opensighub efibinarysign BINARY...` signs (U)EFI PE/COFF binaries with
+  sbsign. The signature is embedded by default, so the binary can be booted
+  or verified directly. `--detached` writes a separate `.sig` file instead.
+- `opensighub uefivarsign NAME:BLOB...` signs a data blob as a UEFI
+  authenticated variable with sbvarsign, for example to update `db`, `dbx`,
+  `KEK` or `PK`.
+- `opensighub swusign FILE` signs or re-signs a swupdate `.swu` file.
+- `opensighub setup softhsm` sets up a local SoftHSM token for the quick
+  start. It is not meant for production keys.
+- `opensighub setup genkey`, `setup csr`, `setup importcert` and
+  `setup delkey` generate a production signing key, request and install its
+  certificate, and retire it. The [Key Management Workflow](key-management.md)
+  walks through all steps. With `--ca`, genkey creates a CA key, and with
+  `--issuer` such a key issues the certificate of the new key.
+- `opensighub setup assign KEY_ID SIGNER...` assigns a configured key to
+  signers, and `setup unassign SIGNER...` removes it again.
+- `opensighub setup listprofiles` lists the signer profiles in the config.
+- `opensighub setup exportcert KEY_ID` writes the certificate of a key. With
+  `--chain`, the certificates of its issuers follow.
 
 ### Signing in place and `--output`
 
@@ -80,6 +86,9 @@ archive-keyring: /usr/share/keyrings/debian-archive-keyring.gpg
 signing-keys:
   acme-2025-uefi:
     pkcs11_uri: "pkcs11:token=SoftHSM;object=acme2025uefi?pin-source=/tmp/pinfile"
+    issuer: acme-ca   # optional, key that issued the certificate
+  acme-ca:
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=acmeca?pin-source=/tmp/pinfile"
   acme-srk1:
     pkcs11_uri: "pkcs11:token=SoftHSM;object=acmesrk1?pin-source=/tmp/pinfile"
   acme-srk2:
@@ -134,7 +143,20 @@ rpi:
 # opensighub swusign uses this key.
 swu:
   key: acme-2025-uefi
+
+# Optional signer profiles, each with its own signer sections.
+profiles:
+  product1:
+    uefi:
+      key: acme-2025-uefi
 ```
+
+Profiles let products use different keys for the same signer, for example one
+UEFI key per product line. All profiles share the keys under `signing-keys`.
+The signing commands select a profile with `-P/--profile` or the environment
+variable `OPENSIGHUB_PROFILE`. Without one, the sections at the top level
+apply. The setup commands take the profile as prefix of the signer, as in
+`--use-for product1/uefi` or `setup assign acme-2026-uefi product1/uefi`.
 
 A signing key's PKCS#11 URI needs to carry its PIN somehow. Two forms are
 understood, both by libp11/pkcs11-provider and by opensighub itself:
