@@ -4,11 +4,10 @@ SPDX-FileCopyrightText: 2026 Linutronix GmbH
 SPDX-License-Identifier: 0BSD
 -->
 
-# Key management workflow with external CA
+# Key management workflow
 
-This walkthrough generates a production signing key, requests a certificate
-from an external CA, imports the issued certificate, and retires the key
-after use.
+This walkthrough generates production signing keys with their certificates,
+signs with them and retires a key after use.
 
 The walkthrough uses the local SoftHSM token as an example. Any PKCS#11
 token works the same way. For a real token, skip "Preparation". Pass
@@ -23,7 +22,20 @@ local SoftHSM token:
 opensighub setup softhsm
 ```
 
-## 1. Generate a key
+## Built-in CA
+
+opensighub creates a CA key and issues the certificates of new keys with it:
+
+```
+opensighub setup genkey --key-id myca --ca
+opensighub setup genkey --key-id myos1 --issuer myca --use-for swu,uefi
+```
+
+## External CA
+
+Here the certificate of the key comes from an external CA.
+
+### 1. Generate a key
 
 `opensighub setup genkey` generates a key on the token and a self-signed
 placeholder certificate, then registers both in `config.yaml`.
@@ -38,14 +50,14 @@ Key 'myos1' assigned to swu, uefi.
 Configuration /home/user/.config/opensighub/config.yaml updated.
 ```
 
-## 2. Generate a certificate signing request
+### 2. Generate a certificate signing request
 
 ```
 opensighub setup csr --purpose codeSigning --common-name "myos" myos1
 CSR for key 'myos1' written to myos1.csr.
 ```
 
-## 3. Get the CSR signed
+### 3. Get the CSR signed
 
 Submit `myos1.csr` to the CA. To test the workflow without a real CA,
 create an ad-hoc one with OpenSSL:
@@ -57,7 +69,7 @@ openssl x509 -req -in myos1.csr -CA ca.crt -CAkey ca.key \
     -CAcreateserial -days 3650 -out myos1.pem
 ```
 
-## 4. Import the issued certificate
+### 4. Import the issued certificate
 
 `opensighub setup importcert` checks that the certificate contains the public
 key of the given key.
@@ -72,11 +84,11 @@ Importing certificate for key 'myos1'
 Certificate imported for key 'myos1'.
 ```
 
-## 5. Sign
+## Sign
 
-opensighub selects a signer key by use-case association. Since we said
-`--use-for uefi` in step 1, our new key and certificate will automatically be
-used for `opensighub efibinarysign`.
+opensighub selects a signer key by use-case association. Since the key was
+generated with `--use-for uefi`, `opensighub efibinarysign` uses it and its
+certificate automatically.
 
 ```
 opensighub efibinarysign bootx64.efi
@@ -84,7 +96,7 @@ opensighub: overwrite '/home/user/bootx64.efi' (y/n)? y
 Sign UEFI binary /home/user/bootx64.efi
 ```
 
-## 6. Retire the key
+## Retire the key
 
 Delete the key and its certificate from the token once it expires or is no
 longer needed:
