@@ -368,7 +368,7 @@ def test_setup_genkey_creates_profile_with_yes(softhsm, unit_config, tmp_path, s
         assume_yes=True,
     )
     assert unit_config.profiles["product1"].uefi.key.cfg_id == "product1-uefi"
-    assert unit_config.profiles["product1"].swu.key.cfg_id == "product1-uefi"
+    assert unit_config.profiles["product1"].swu.keys == [unit_config.signing_keys["product1-uefi"]]
     assert unit_config.default_profile.uefi.key.cfg_id != "product1-uefi"
 
 

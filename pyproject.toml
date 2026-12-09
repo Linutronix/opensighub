@@ -43,6 +43,7 @@ Documentation = "https://github.com/Linutronix/opensighub/blob/main/docs/user-ma
 opensighub = "opensighub.cli:main"
 
 [tool.pytest.ini_options]
+addopts = "-rfEs"
 markers = [
     "integration: tests requiring native signing tools and/or a SoftHSM token",
     "live: tests against external services for compatibility, not suited for isolated environments",

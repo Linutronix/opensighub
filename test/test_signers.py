@@ -2,13 +2,22 @@
 #
 # SPDX-License-Identifier: 0BSD
 
+import re
 import subprocess
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from opensighub.cli import UefiVarSignCmd, sign_main
-from opensighub.config import Config, Hab4SigningCfg, RawSigningCfg, SigningKey, UefiSigningCfg
+from opensighub.config import (
+    Config,
+    Hab4SigningCfg,
+    RawSigningCfg,
+    SigningKey,
+    SwuSigningCfg,
+    UefiSigningCfg,
+)
 from opensighub.publicobjects import PublicObjectCache
 from opensighub.secret import SecretStr
 from opensighub.setup import QualifiedSignerPath, setup_exportcert, setup_genkey
@@ -26,6 +35,7 @@ from opensighub.signers import (
     UefiVariableSign,
     UefiVariableSignJob,
 )
+from opensighub.tools import Swugenerator
 from opensighub.util import (
     BasicConstraints,
     KeyProperties,
@@ -315,10 +325,10 @@ def test_swu_sign(softhsm_shared, integration_config, swu_file, tmp_path):
 def test_swu_sign_masks_pin_value_in_tool_errors(
     softhsm_shared, integration_config, swu_file, tmp_path, capsys
 ):
-    key = integration_config.swu.key
+    [key] = integration_config.swu.keys
     qattr = Pkcs11UriQattr(pin_value=SecretStr("98765", masked="***"))
     swu = replace(
-        integration_config.swu, key=replace(key, pkcs11_uri=replace(key.pkcs11_uri, qattr=qattr))
+        integration_config.swu, keys=[replace(key, pkcs11_uri=replace(key.pkcs11_uri, qattr=qattr))]
     )
     with (
         PublicObjectCache() as cc,
@@ -377,19 +387,104 @@ def test_uefi_sign_embeds_intermediates(chain_config, sample_efi_file, tmp_path)
 
 
 @pytest.mark.integration
-def test_swu_sign_embeds_intermediates(chain_config, swu_file, tmp_path):
-    config, root = chain_config
+def test_swu_sign_several_keys(swugenerator_multi_signer, chain_config, swu_file, tmp_path):
+    config, _ = chain_config
+    swu = SwuSigningCfg(keys=[config.signing_keys[k] for k in ("test-leaf", "test-int")])
     signed = tmp_path / "signed.swu"
     with PublicObjectCache() as cc:
-        SwuSign(cc, config.swu.verified()).sign(swu_file, signed)
-    extracted = tmp_path / "extracted"
-    extracted.mkdir()
-    subprocess.run(["cpio", "-id"], input=signed.read_bytes(), cwd=extracted, check=True)
-    subprocess.check_call(
-        ["openssl", "cms", "-verify", "-binary", "-inform", "DER", "-purpose", "any"]
-        + ["-in", extracted / "sw-description.sig", "-content", extracted / "sw-description"]
-        + ["-CAfile", root, "-out", "/dev/null"]
+        SwuSign.from_config(cc, swu).sign(swu_file, signed)
+    assert signed.is_file()
+
+
+@pytest.mark.integration
+def test_swu_sign_accepted_by_swupdate(softhsm, sample_pin_file, unknown_cert, swu_file, tmp_path):
+    config = Config.from_dict({}, source=tmp_path / "config.yaml")
+    for key_id, issuer, basic_constraints, use_for in (
+        ("test-root", None, BasicConstraints(ca=True), []),
+        ("test-leaf", "test-root", None, [QualifiedSignerPath.parse("swu")]),
+    ):
+        setup_genkey(
+            config,
+            key_id,
+            KeyProperties(bits=2048),
+            token="SoftHSM",
+            pin_source=f"file:{sample_pin_file}",
+            use_for=use_for,
+            issuer=issuer,
+            basic_constraints=basic_constraints,
+        )
+    root = tmp_path / "root.pem"
+    setup_exportcert(config, "test-root", outfile=root)
+    signed = tmp_path / "signed.swu"
+    with PublicObjectCache() as cc:
+        SwuSign.from_config(cc, config.swu).sign(swu_file, signed)
+
+    check_cmd = ["swupdate", "-c", "-i", signed, "-e", "stable,sys_a", "-H", "test:1.0", "-k"]
+    subprocess.check_call([*check_cmd, root])
+    with pytest.raises(subprocess.CalledProcessError):
+        subprocess.check_call([*check_cmd, unknown_cert])
+
+
+def test_swu_sign_without_swugenerator_raises(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    swu = SwuSigningCfg(keys=[SigningKey(Pkcs11Uri(token="t", object="k"))])
+    with (
+        PublicObjectCache() as cc,
+        pytest.raises(OpensighubError, match="swugenerator not found"),
+    ):
+        SwuSign.from_config(cc, swu)
+
+
+@pytest.mark.parametrize(
+    ("version", "openssl_args"),
+    [("0.6", "-g pkcs11 -f engine"), ("0.7", "-p pkcs11"), ("0.9.dev1", "-p pkcs11")],
+)
+def test_swu_sign_prefers_provider(fake_swugenerator, tmp_path, version, openssl_args):
+    args = fake_swugenerator(version)
+    key_uri = Pkcs11Uri(token="t", object="k")
+    Swugenerator.from_executable(Path("swugenerator")).sign(
+        tmp_path / "in.swu", tmp_path / "out.swu", [(key_uri, tmp_path / "k.pem")]
     )
+    assert args.read_text().startswith(f"{openssl_args} -k CMS,")
+
+
+def test_swu_sign_several_keys_args(fake_swugenerator, tmp_path):
+    args = fake_swugenerator("0.8")
+    signers = [(Pkcs11Uri(token="t", object=k), tmp_path / f"{k}.pem") for k in ("k1", "k2")]
+    bundle = tmp_path / "bundle.pem"
+    Swugenerator.from_executable(Path("swugenerator")).sign(
+        tmp_path / "in.swu", tmp_path / "out.swu", signers, bundle
+    )
+    assert args.read_text().strip() == (
+        f"-p pkcs11 -k CMS,pkcs11:token=t;object=k1,{tmp_path}/k1.pem,,{bundle} "
+        f"-k CMS,pkcs11:token=t;object=k2,{tmp_path}/k2.pem "
+        f"-o {tmp_path}/out.swu sign -i {tmp_path}/in.swu"
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "nr_keys", "missing"),
+    [
+        ("0.4", 1, "sign command (>= 0.6)"),
+        ("0.6", 1, None),
+        ("0.7", 2, "CMS signing with several signers (>= 0.8)"),
+        ("0.8", 2, None),
+        ("0.10", 2, None),
+    ],
+)
+def test_swu_compatibility_check(fake_swugenerator, version, nr_keys, missing):
+    fake_swugenerator(version)
+    keys = [SigningKey(Pkcs11Uri(token="t", object=f"k{i}")) for i in range(nr_keys)]
+    swu = SwuSigningCfg(keys=keys)
+    with PublicObjectCache() as cc:
+        if missing is None:
+            assert SwuSign.from_config(cc, swu) is not None
+        else:
+            with pytest.raises(
+                OpensighubError,
+                match=re.escape(f"swugenerator {version} does not support {missing}"),
+            ):
+                SwuSign.from_config(cc, swu)
 
 
 @pytest.mark.parametrize(

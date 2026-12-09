@@ -17,8 +17,8 @@ import pytest
 import yaml
 
 from opensighub.config import Config
-from opensighub.tools import OpenSSL, P11Kit
-from opensighub.util import BasicConstraints, Pkcs11ObjectType, Subject
+from opensighub.tools import OpenSSL, P11Kit, Swugenerator
+from opensighub.util import BasicConstraints, OpensighubError, Pkcs11ObjectType, Subject
 
 
 def pytest_collection_modifyitems(items):
@@ -150,6 +150,22 @@ def _enroll_softhsm(project_root_path: Path) -> None:
 def softhsm(softhsm2_conf, project_root_path):
     """Fresh token per test. Use only for tests that create/delete/modify token objects."""
     _enroll_softhsm(project_root_path)
+
+
+@contextlib.contextmanager
+def skip_if_unsupported():
+    try:
+        yield
+    except OpensighubError as e:
+        pytest.skip(str(e))
+
+
+@pytest.fixture
+def swugenerator_multi_signer():
+    """Skips the test if swugenerator does not support several signers."""
+    swugenerator = Swugenerator.from_executable(Path("swugenerator"))
+    with skip_if_unsupported():
+        swugenerator.ensure_features([Swugenerator.Feature.MULTIPLE_SIGNERS])
 
 
 @pytest.fixture(scope="session")
@@ -471,3 +487,24 @@ def hanging_sbsign(tmp_path, monkeypatch):
     sbsign.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     return calls
+
+
+@pytest.fixture
+def fake_swugenerator(tmp_path, monkeypatch):
+    """Factory to put a swugenerator of given version on PATH. The returned file holds the
+    arguments of its last call."""
+
+    def create(version):
+        bin_dir = tmp_path / "fake-bin"
+        bin_dir.mkdir()
+        args = tmp_path / "swugenerator-args"
+        swugenerator = bin_dir / "swugenerator"
+        swugenerator.write_text(
+            f'#!/bin/sh\necho "$@" > {shlex.quote(str(args))}\n'
+            f"echo 'SWU Package Generator for SWUpdate {version}'\n"
+        )
+        swugenerator.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        return args
+
+    return create

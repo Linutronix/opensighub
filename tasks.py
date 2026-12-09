@@ -22,6 +22,7 @@ def install_debian_dev(c: Context):
         "sbsigntool",
         "softhsm2",
         "swugenerator",
+        "swupdate",
         "uuid-runtime",
     ]
     c.run(f"apt install {' '.join(packages)}")

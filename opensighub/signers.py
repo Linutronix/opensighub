@@ -29,10 +29,11 @@ from opensighub.config import (
     UefiSigningCfg,
 )
 from opensighub.publicobjects import PublicObjectCache
-from opensighub.secret import SecretList, SecretStr
-from opensighub.tools import OpenSSL
+from opensighub.secret import SecretList
+from opensighub.tools import OpenSSL, Swugenerator
 from opensighub.util import (
     OpensighubError,
+    Pkcs11Uri,
     raise_if_tool_missing,
     run_tool,
 )
@@ -148,6 +149,7 @@ class SwuSign:
     def __init__(self, public_objects: PublicObjectCache, config: SwuSigningCfg[SigningKey]):
         self.public_objects: PublicObjectCache = public_objects
         self.config = config
+        self.swugenerator = Swugenerator.from_executable(Path("swugenerator"))
 
     @classmethod
     def from_config(
@@ -161,7 +163,10 @@ class SwuSign:
         return signer
 
     def validate(self) -> None:
-        raise_if_tool_missing("swugenerator")
+        required_features = [Swugenerator.Feature.SIGN_COMMAND]
+        if len(self.config.keys) > 1:
+            required_features.append(Swugenerator.Feature.MULTIPLE_SIGNERS)
+        self.swugenerator.ensure_features(required_features)
 
     def validate_job(self, artifact: Path, signed_artifact: Path) -> None:
         if artifact.resolve() == signed_artifact.resolve():
@@ -172,40 +177,17 @@ class SwuSign:
     def sign(self, artifact: Path, signed_artifact: Path, detached: bool = True):
         """Sign swu file"""
         signed_artifact.parent.mkdir(parents=True, exist_ok=True)
-        key_uri = self.config.key.pkcs11_uri
-        key_uri, cert_uri = key_uri.to_private_cert_pair()
-        certificate_file = self.public_objects[cert_uri]
-        intermediates = [k.pkcs11_uri for k in self.config.key.intermediates()]
-        sign_spec = [
-            "CMS",
-            key_uri.secret_str(),
-            str(certificate_file),
-            *(
-                ["", str(self.public_objects.certificate_bundle(intermediates))]
-                if intermediates
-                else []
-            ),
-        ]
-        cmd = SecretList(
-            [
-                "swugenerator",
-                "-g",
-                "pkcs11",
-                "-f",
-                "engine",
-                "-k",
-                SecretStr(",").join(sign_spec),
-                "-o",
-                str(signed_artifact.resolve()),
-                "sign",
-                "-i",
-                str(artifact.resolve()),
-            ]
-        )
+        signers = []
+        intermediates: list[Pkcs11Uri] = []
+        for key in self.config.keys:
+            key_uri, cert_uri = key.pkcs11_uri.to_private_cert_pair()
+            signers.append((key_uri, self.public_objects[cert_uri]))
+            for intermediate in key.intermediates():
+                if intermediate.pkcs11_uri not in intermediates:
+                    intermediates.append(intermediate.pkcs11_uri)
+        bundle = self.public_objects.certificate_bundle(intermediates) if intermediates else None
         logger.info("Signing swu file %s", artifact)
-        logger.debug("%s", " ".join([str(arg) for arg in cmd]))
-        with tempfile.TemporaryDirectory() as tmp_working_dir:
-            run_tool(cmd, cwd=tmp_working_dir)
+        self.swugenerator.sign(artifact, signed_artifact, signers, bundle)
 
 
 class UefiVariableSign:
@@ -699,7 +681,7 @@ class SignerRegistry:
     @staticmethod
     def _assigned(signer: T | None, config: Config, *paths: SignerPath) -> T:
         if signer is None:
-            unassigned = [path for path in paths if config.profile.key_for_signer(path) is None]
+            unassigned = [path for path in paths if not config.profile.keys_for_signer(path)]
             raise OpensighubError(f"no key assigned to {', '.join(unassigned)}")
         return signer
 
