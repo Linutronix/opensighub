@@ -4,6 +4,7 @@
 
 import contextlib
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -160,12 +161,35 @@ def skip_if_unsupported():
         pytest.skip(str(e))
 
 
+def _pkcs11_provider_version() -> str:
+    cmd = ["openssl", "list", "-providers", "-provider", "pkcs11"]
+    output = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+    match = re.search(r"name: PKCS#11 Provider\s+version: (\S+)", output)
+    assert match, f"no version of pkcs11-provider in: {output}"
+    return match[1]
+
+
+@pytest.fixture
+def softhsm_ml_dsa(softhsm):
+    """Fresh token per test, skips the test if ML-DSA is not supported."""
+    with skip_if_unsupported():
+        P11Kit.ensure_features([P11Kit.Feature.PARAMETER_SET])
+    cmd = ["p11-kit", "list-mechanisms", "pkcs11:token=SoftHSM"]
+    if "ml-dsa-key-pair-gen" not in subprocess.check_output(cmd, text=True):
+        pytest.skip("SoftHSM does not support ML-DSA")
+    version = _pkcs11_provider_version()
+    if tuple(map(int, version.split(".")[:2])) < (1, 2):
+        pytest.skip(f"ML-DSA signing uses pkcs11-provider, which needs >= 1.2 (found {version})")
+
+
 @pytest.fixture
 def swugenerator_multi_signer():
     """Skips the test if swugenerator does not support several signers."""
     swugenerator = Swugenerator.from_executable(Path("swugenerator"))
     with skip_if_unsupported():
-        swugenerator.ensure_features([Swugenerator.Feature.MULTIPLE_SIGNERS])
+        swugenerator.ensure_features(
+            [Swugenerator.Feature.MULTIPLE_SIGNERS, Swugenerator.Feature.CMS_DIGEST_SELECTION]
+        )
 
 
 @pytest.fixture(scope="session")
@@ -506,5 +530,34 @@ def fake_swugenerator(tmp_path, monkeypatch):
         swugenerator.chmod(0o755)
         monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
         return args
+
+    return create
+
+
+@pytest.fixture
+def fake_p11_kit(tmp_path, monkeypatch):
+    """Factory to put a p11-kit with given usage text on PATH."""
+
+    def create(usage):
+        bin_dir = tmp_path / "fake-bin"
+        bin_dir.mkdir()
+        p11_kit = bin_dir / "p11-kit"
+        p11_kit.write_text(f"#!/bin/sh\necho {shlex.quote(usage)}\n")
+        p11_kit.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    return create
+
+
+@pytest.fixture
+def make_cert(tmp_path):
+    """Factory to create a self-signed certificate with a key of given openssl algorithm."""
+
+    def create(*algorithm):
+        cert = tmp_path / "cert.pem"
+        cmd = ["openssl", "req", "-x509", "-nodes", "-subj", "/CN=test", "-newkey", *algorithm]
+        cmd += ["-keyout", str(tmp_path / "key.pem"), "-out", str(cert)]
+        subprocess.run(cmd, check=True, capture_output=True)
+        return cert
 
     return create

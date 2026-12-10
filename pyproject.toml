@@ -13,7 +13,7 @@ authors = [
     {name = "Linutronix GmbH", email = "info@linutronix.de"},
 ]
 dependencies = [
-    "cryptography>=42",
+    "cryptography>=43",
     "PyYAML~=6.0",
     "platformdirs~=4.0",
     "typing_extensions~=4.4",

@@ -32,10 +32,12 @@ from opensighub.publicobjects import PublicObjectCache
 from opensighub.secret import SecretList
 from opensighub.tools import OpenSSL, Swugenerator
 from opensighub.util import (
+    KeyType,
     OpensighubError,
     Pkcs11Uri,
     raise_if_tool_missing,
     run_tool,
+    x509_key_type,
 )
 
 logger = logging.getLogger("opensighub")
@@ -99,6 +101,9 @@ class UefiSign:
 
     def validate(self) -> None:
         raise_if_tool_missing("sbsign")
+        certificate = self.public_objects.certificate(self.config.key.pkcs11_uri)
+        if x509_key_type(certificate) == KeyType.ML_DSA:
+            raise OpensighubError("sbsign does not support ML-DSA keys")
 
     def validate_job(self, artifact: Path, signed_artifact: Path, detached: bool) -> None:
         if artifact.resolve() == signed_artifact.resolve():
@@ -166,6 +171,8 @@ class SwuSign:
         required_features = [Swugenerator.Feature.SIGN_COMMAND]
         if len(self.config.keys) > 1:
             required_features.append(Swugenerator.Feature.MULTIPLE_SIGNERS)
+        if self._uses_ml_dsa():
+            required_features.append(Swugenerator.Feature.CMS_DIGEST_SELECTION)
         self.swugenerator.ensure_features(required_features)
 
     def validate_job(self, artifact: Path, signed_artifact: Path) -> None:
@@ -187,7 +194,14 @@ class SwuSign:
                     intermediates.append(intermediate.pkcs11_uri)
         bundle = self.public_objects.certificate_bundle(intermediates) if intermediates else None
         logger.info("Signing swu file %s", artifact)
-        self.swugenerator.sign(artifact, signed_artifact, signers, bundle)
+        cms_digest = "sha512" if self._uses_ml_dsa() else "sha256"
+        self.swugenerator.sign(artifact, signed_artifact, signers, cms_digest, bundle)
+
+    def _uses_ml_dsa(self) -> bool:
+        return any(
+            x509_key_type(self.public_objects.certificate(key.pkcs11_uri)) == KeyType.ML_DSA
+            for key in self.config.keys
+        )
 
 
 class UefiVariableSign:
@@ -208,6 +222,9 @@ class UefiVariableSign:
 
     def validate(self) -> None:
         raise_if_tool_missing("sbvarsign")
+        certificate = self.public_objects.certificate(self.config.key.pkcs11_uri)
+        if x509_key_type(certificate) == KeyType.ML_DSA:
+            raise OpensighubError("sbvarsign does not support ML-DSA keys")
 
     def validate_job(self, variable_name: str) -> None:
         key = self.config.key
@@ -289,6 +306,9 @@ class LinuxModuleSign:
 
     def validate(self) -> None:
         raise_if_tool_missing("sign-file")
+        certificate = self.public_objects.certificate(self.config.key.pkcs11_uri)
+        if x509_key_type(certificate) == KeyType.ML_DSA:
+            raise OpensighubError("sign-file does not support ML-DSA keys")
         key = self.config.key
         if key.issuer is not None and key.intermediates():
             logger.warning(
@@ -376,6 +396,9 @@ class Hab4Sign:
 
     def validate(self) -> None:
         raise_if_tool_missing("srktool", "cst")
+        for key in (self.img_key, self.csf_key, *self.srk_table):
+            if x509_key_type(self.public_objects.certificate(key.pkcs11_uri)) == KeyType.ML_DSA:
+                raise OpensighubError("HAB4 does not support ML-DSA keys")
 
     def make_srktable(self, output_dir: Path) -> Path:
         """Create a temporary SRK table blob from public key certificates.

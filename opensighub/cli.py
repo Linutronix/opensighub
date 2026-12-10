@@ -39,7 +39,7 @@ from opensighub.signers import (
     UefiVariableSignJob,
     confirm_yn,
 )
-from opensighub.util import OpensighubError
+from opensighub.util import MlDsaParameterSet, OpensighubError
 
 DEFAULT_CONFIG_PATH = user_config_path("opensighub") / "config.yaml"
 
@@ -647,15 +647,23 @@ def get_parser(generate_completion: bool = False) -> argparse.ArgumentParser:
         default=setup.KeyType.RSA,
         help="Type of key to generate. Defaults to '%(default)s'.",
     )
-    key_group.add_argument(
+    key_property_group = key_group.add_mutually_exclusive_group()
+    key_property_group.add_argument(
         "--bits",
         type=int,
         default=4096,
         help="Number of bits for an rsa key. Defaults to %(default)s.",
     )
-    key_group.add_argument(
+    key_property_group.add_argument(
         "--curve",
         help="Curve name for an ecdsa key, e.g. secp256r1. Required if --type=ecdsa.",
+    )
+    key_property_group.add_argument(
+        "--parameter-set",
+        type=MlDsaParameterSet,
+        choices=list(MlDsaParameterSet),
+        default=MlDsaParameterSet.ML_DSA_87,
+        help="Parameter set for an ml-dsa key. Defaults to '%(default)s'.",
     )
     token_group = genkey_parser.add_argument_group("token")
     token_group.add_argument(
@@ -881,6 +889,7 @@ def parse_args(arg_list: list[str] | None = None) -> SigningCmd | SetupCmd:
                 key_type=args.key_type,
                 bits=args.bits,
                 curve=args.curve,
+                parameter_set=args.parameter_set,
             ),
             token=args.token,
             pin_source=args.pin_source,

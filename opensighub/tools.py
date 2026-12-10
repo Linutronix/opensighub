@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from enum import Enum
 from pathlib import Path
-from typing import Self
+from typing import ClassVar, Self
 
 from opensighub.config import RawSigningCfg, SigningKey
 from opensighub.secret import SecretList, SecretStr
@@ -22,6 +22,7 @@ from opensighub.util import (
     KeyProperties,
     KeyStatus,
     KeyType,
+    MlDsaParameterSet,
     OpensighubError,
     Pkcs11Object,
     Pkcs11ObjectType,
@@ -266,6 +267,45 @@ class OpenSSL:
 class P11Kit:
     """Wrap the p11-kit command line tool."""
 
+    class Feature(Enum):
+        PARAMETER_SET = ("parameter set for the key generation", "--parameter-set")
+
+        def __init__(self, description: str, option: str):
+            self.description = description
+            self.option = option
+
+        def __str__(self) -> str:
+            return f"{self.description} ({self.option})"
+
+    _PARAMETER_SETS: ClassVar[dict[MlDsaParameterSet, str]] = {
+        MlDsaParameterSet.ML_DSA_44: "44",
+        MlDsaParameterSet.ML_DSA_65: "65",
+        MlDsaParameterSet.ML_DSA_87: "87",
+    }
+
+    @classmethod
+    def _supports(cls, feature: Feature) -> bool:
+        return feature.option in cls._generate_keypair_usage()
+
+    @classmethod
+    def ensure_features(cls, features: list[Feature]) -> None:
+        if missing := [feature for feature in features if not cls._supports(feature)]:
+            raise OpensighubError(f"p11-kit does not support {', '.join(map(str, missing))}")
+
+    @staticmethod
+    def _generate_keypair_usage() -> str:
+        try:
+            result = subprocess.run(
+                ["p11-kit", "generate-keypair", "--help"],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            raise OpensighubError(f"Failed to get features of p11-kit: {e}") from e
+        return result.stdout + result.stderr
+
     @classmethod
     def resolve(
         cls, uri: Pkcs11Uri, login: bool = False
@@ -361,15 +401,14 @@ class P11Kit:
 
     @staticmethod
     def _encode_key_properties(key_properties: KeyProperties) -> list[str]:
-        return [
-            "--type",
-            key_properties.key_type,
-            *(
-                ["--bits", str(key_properties.bits)]
-                if key_properties.key_type == KeyType.RSA
-                else ["--curve", str(key_properties.curve)]
-            ),
-        ]
+        match key_properties.key_type:
+            case KeyType.RSA:
+                args = ["--bits", str(key_properties.bits)]
+            case KeyType.ECDSA:
+                args = ["--curve", str(key_properties.curve)]
+            case KeyType.ML_DSA:
+                args = ["--parameter-set", P11Kit._PARAMETER_SETS[key_properties.parameter_set]]
+        return ["--type", key_properties.key_type, *args]
 
     @staticmethod
     def _decode_objects(listing: str) -> list[Pkcs11Object]:
@@ -421,6 +460,7 @@ class Swugenerator:
         SIGN_COMMAND = ("sign command", (0, 6))
         OPENSSL_PROVIDER = ("OpenSSL provider", (0, 7))
         MULTIPLE_SIGNERS = ("CMS signing with several signers", (0, 8))
+        CMS_DIGEST_SELECTION = ("setting the message digest for CMS signing", (0, 8))
 
         def __init__(self, description: str, min_version: tuple[int, ...]):
             self.description = description
@@ -449,6 +489,7 @@ class Swugenerator:
         artifact: Path,
         signed_artifact: Path,
         signers: Sequence[tuple[Pkcs11Uri, Path]],
+        cms_digest: str,
         intermediates: Path | None = None,
     ) -> None:
         """Sign a swu file with the private key and certificate of each signer.
@@ -463,6 +504,11 @@ class Swugenerator:
             cmd.extend(["-p", "pkcs11"])
         else:
             cmd.extend(["-g", "pkcs11", "-f", "engine"])
+        if self._supports(self.Feature.CMS_DIGEST_SELECTION):
+            cmd.extend(["--cms-md", cms_digest])
+        else:
+            # Default of the OpenSSL engine or provider for RSA and EC.
+            assert cms_digest == "sha256"
         for spec in specs:
             cmd.extend(["-k", SecretStr(",").join(spec)])
         cmd.extend(["-o", str(signed_artifact.resolve()), "sign", "-i", str(artifact.resolve())])

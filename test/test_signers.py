@@ -39,6 +39,8 @@ from opensighub.tools import Swugenerator
 from opensighub.util import (
     BasicConstraints,
     KeyProperties,
+    KeyType,
+    MlDsaParameterSet,
     OpensighubError,
     Pkcs11Uri,
     Pkcs11UriQattr,
@@ -397,6 +399,42 @@ def test_swu_sign_several_keys(swugenerator_multi_signer, chain_config, swu_file
 
 
 @pytest.mark.integration
+def test_swu_sign_ml_dsa_hybrid(
+    swugenerator_multi_signer, softhsm_ml_dsa, sample_pin_file, swu_file, tmp_path
+):
+    config = Config.from_dict({}, source=tmp_path / "config.yaml")
+    for key_id, key_properties, issuer, ca in (
+        (
+            "pq-root",
+            KeyProperties(KeyType.ML_DSA, parameter_set=MlDsaParameterSet.ML_DSA_87),
+            None,
+            True,
+        ),
+        (
+            "pq-leaf",
+            KeyProperties(KeyType.ML_DSA, parameter_set=MlDsaParameterSet.ML_DSA_65),
+            "pq-root",
+            False,
+        ),
+        ("rsa-leaf", KeyProperties(bits=2048), None, False),
+    ):
+        setup_genkey(
+            config,
+            key_id,
+            key_properties,
+            token="SoftHSM",
+            pin_source=f"file:{sample_pin_file}",
+            issuer=issuer,
+            basic_constraints=BasicConstraints(ca=ca),
+        )
+    swu = SwuSigningCfg(keys=[config.signing_keys[k] for k in ("rsa-leaf", "pq-leaf")])
+    signed = tmp_path / "signed.swu"
+    with PublicObjectCache() as cc:
+        SwuSign.from_config(cc, swu).sign(swu_file, signed)
+    assert signed.is_file()
+
+
+@pytest.mark.integration
 def test_swu_sign_accepted_by_swupdate(softhsm, sample_pin_file, unknown_cert, swu_file, tmp_path):
     config = Config.from_dict({}, source=tmp_path / "config.yaml")
     for key_id, issuer, basic_constraints, use_for in (
@@ -443,9 +481,31 @@ def test_swu_sign_prefers_provider(fake_swugenerator, tmp_path, version, openssl
     args = fake_swugenerator(version)
     key_uri = Pkcs11Uri(token="t", object="k")
     Swugenerator.from_executable(Path("swugenerator")).sign(
-        tmp_path / "in.swu", tmp_path / "out.swu", [(key_uri, tmp_path / "k.pem")]
+        tmp_path / "in.swu", tmp_path / "out.swu", [(key_uri, tmp_path / "k.pem")], "sha256"
     )
-    assert args.read_text().startswith(f"{openssl_args} -k CMS,")
+    assert args.read_text().startswith(f"{openssl_args} ")
+
+
+@pytest.mark.parametrize(
+    ("version", "key_type", "openssl_args"),
+    [
+        ("0.6", KeyType.RSA, "-g pkcs11 -f engine -k CMS,"),
+        ("0.7", KeyType.RSA, "-p pkcs11 -k CMS,"),
+        ("0.8", KeyType.RSA, "-p pkcs11 --cms-md sha256 -k CMS,"),
+        ("0.8", KeyType.ML_DSA, "-p pkcs11 --cms-md sha512 -k CMS,"),
+    ],
+)
+def test_swu_sign_cms_digest(
+    fake_swugenerator, tmp_path, monkeypatch, version, key_type, openssl_args
+):
+    args = fake_swugenerator(version)
+    monkeypatch.setattr("opensighub.signers.x509_key_type", lambda cert: key_type)
+    key = SigningKey(Pkcs11Uri(token="t", object="k"))
+    _, cert_uri = key.pkcs11_uri.to_private_cert_pair()
+    with PublicObjectCache({str(cert_uri): tmp_path / "k.pem"}) as cc:
+        signer = SwuSign.from_config(cc, SwuSigningCfg(keys=[key]))
+        signer.sign(tmp_path / "in.swu", tmp_path / "out.swu")
+    assert args.read_text().startswith(openssl_args)
 
 
 def test_swu_sign_several_keys_args(fake_swugenerator, tmp_path):
@@ -453,30 +513,35 @@ def test_swu_sign_several_keys_args(fake_swugenerator, tmp_path):
     signers = [(Pkcs11Uri(token="t", object=k), tmp_path / f"{k}.pem") for k in ("k1", "k2")]
     bundle = tmp_path / "bundle.pem"
     Swugenerator.from_executable(Path("swugenerator")).sign(
-        tmp_path / "in.swu", tmp_path / "out.swu", signers, bundle
+        tmp_path / "in.swu", tmp_path / "out.swu", signers, "sha256", bundle
     )
     assert args.read_text().strip() == (
-        f"-p pkcs11 -k CMS,pkcs11:token=t;object=k1,{tmp_path}/k1.pem,,{bundle} "
+        f"-p pkcs11 --cms-md sha256 -k CMS,pkcs11:token=t;object=k1,{tmp_path}/k1.pem,,{bundle} "
         f"-k CMS,pkcs11:token=t;object=k2,{tmp_path}/k2.pem "
         f"-o {tmp_path}/out.swu sign -i {tmp_path}/in.swu"
     )
 
 
 @pytest.mark.parametrize(
-    ("version", "nr_keys", "missing"),
+    ("version", "nr_keys", "key_type", "missing"),
     [
-        ("0.4", 1, "sign command (>= 0.6)"),
-        ("0.6", 1, None),
-        ("0.7", 2, "CMS signing with several signers (>= 0.8)"),
-        ("0.8", 2, None),
-        ("0.10", 2, None),
+        ("0.4", 1, KeyType.RSA, "sign command (>= 0.6)"),
+        ("0.6", 1, KeyType.RSA, None),
+        ("0.7", 2, KeyType.RSA, "CMS signing with several signers (>= 0.8)"),
+        ("0.7", 1, KeyType.ML_DSA, "setting the message digest for CMS signing (>= 0.8)"),
+        ("0.8", 2, KeyType.ML_DSA, None),
+        ("0.10", 2, KeyType.RSA, None),
     ],
 )
-def test_swu_compatibility_check(fake_swugenerator, version, nr_keys, missing):
+def test_swu_compatibility_check(
+    fake_swugenerator, tmp_path, monkeypatch, version, nr_keys, key_type, missing
+):
     fake_swugenerator(version)
+    monkeypatch.setattr("opensighub.signers.x509_key_type", lambda cert: key_type)
     keys = [SigningKey(Pkcs11Uri(token="t", object=f"k{i}")) for i in range(nr_keys)]
+    certs = {str(k.pkcs11_uri.to_private_cert_pair()[1]): tmp_path / "k.pem" for k in keys}
     swu = SwuSigningCfg(keys=keys)
-    with PublicObjectCache() as cc:
+    with PublicObjectCache(certs) as cc:
         if missing is None:
             assert SwuSign.from_config(cc, swu) is not None
         else:

@@ -14,12 +14,14 @@ from opensighub.tools import P11Kit
 from opensighub.util import (
     BasicConstraints,
     KeyProperties,
+    KeyType,
     OpensighubError,
     Pkcs11Object,
     Pkcs11ObjectType,
     Pkcs11Uri,
     Pkcs11UriQattr,
     run_tool,
+    x509_key_type,
     x509_load,
 )
 
@@ -277,6 +279,30 @@ def test_p11kit_import_object_sets_id(subprocess_fake_run):
 def test_x509_load_rejects_non_certificates(data):
     with pytest.raises(OpensighubError, match="'c.pem' is not a PEM or DER encoded certificate"):
         x509_load(data, "c.pem")
+
+
+@pytest.mark.parametrize(
+    ("algorithm", "key_type"),
+    [
+        (["rsa:2048"], KeyType.RSA),
+        (["rsa-pss", "-pkeyopt", "rsa_keygen_bits:2048"], KeyType.RSA),
+        (["ec", "-pkeyopt", "ec_paramgen_curve:P-256"], KeyType.ECDSA),
+        (["ML-DSA-44"], KeyType.ML_DSA),
+        (["ML-DSA-65"], KeyType.ML_DSA),
+        (["ML-DSA-87"], KeyType.ML_DSA),
+    ],
+)
+def test_x509_key_type(make_cert, algorithm, key_type):
+    assert x509_key_type(make_cert(*algorithm)) is key_type
+
+
+def test_x509_key_type_unsupported(make_cert):
+    cert = make_cert("ed25519")
+    with pytest.raises(
+        OpensighubError,
+        match=re.escape(f"Unsupported key type 1.3.101.112 in certificate '{cert}'"),
+    ):
+        x509_key_type(cert)
 
 
 def test_basic_constraints_pathlen_requires_ca():

@@ -275,6 +275,15 @@ class Subject:
 class KeyType(StrEnum):
     RSA = "rsa"
     ECDSA = "ecdsa"
+    ML_DSA = "ml-dsa"
+
+
+class MlDsaParameterSet(StrEnum):
+    """Parameter sets of ML-DSA, FIPS 204 section 4."""
+
+    ML_DSA_44 = "ML-DSA-44"
+    ML_DSA_65 = "ML-DSA-65"
+    ML_DSA_87 = "ML-DSA-87"
 
 
 @dataclass
@@ -282,6 +291,7 @@ class KeyProperties:
     key_type: KeyType = KeyType.RSA
     bits: int | None = 4096
     curve: str | None = None
+    parameter_set: MlDsaParameterSet = MlDsaParameterSet.ML_DSA_87
 
 
 @dataclass(frozen=True)
@@ -348,6 +358,23 @@ def x509_issued_by(cert: Path, issuer_cert: Path) -> bool:
     except (ValueError, TypeError, InvalidSignature):
         return False
     return True
+
+
+KEY_TYPE_BY_SPKI_OID = {
+    "1.2.840.113549.1.1.1": KeyType.RSA,
+    "1.2.840.113549.1.1.10": KeyType.RSA,
+    "1.2.840.10045.2.1": KeyType.ECDSA,
+    "2.16.840.1.101.3.4.3.17": KeyType.ML_DSA,
+    "2.16.840.1.101.3.4.3.18": KeyType.ML_DSA,
+    "2.16.840.1.101.3.4.3.19": KeyType.ML_DSA,
+}
+
+
+def x509_key_type(cert: Path) -> KeyType:
+    oid = x509_load(cert.read_bytes(), str(cert)).public_key_algorithm_oid.dotted_string
+    if oid not in KEY_TYPE_BY_SPKI_OID:
+        raise OpensighubError(f"Unsupported key type {oid} in certificate '{cert}'")
+    return KEY_TYPE_BY_SPKI_OID[oid]
 
 
 def x509_load(data: bytes, source: str) -> x509.Certificate:
