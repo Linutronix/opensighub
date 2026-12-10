@@ -231,6 +231,8 @@ def setup_genkey(
         raise OpensighubError("Key length missing for RSA key")
     if key_properties.key_type == KeyType.ECDSA and not key_properties.curve:
         raise OpensighubError("Curve missing for EC key")
+    if key_properties.key_type == KeyType.ML_DSA:
+        P11Kit.ensure_features([P11Kit.Feature.PARAMETER_SET])
     if issuer is not None and issuer not in config.signing_keys:
         raise OpensighubError(f"Unknown issuer key '{issuer}'")
     basic_constraints = basic_constraints or BasicConstraints()

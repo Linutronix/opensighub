@@ -2,12 +2,21 @@
 #
 # SPDX-License-Identifier: 0BSD
 
+import re
 import subprocess
 
 import pytest
 
 from opensighub.tools import OpenSSL, P11Kit
-from opensighub.util import OpensighubError, Pkcs11Object, Pkcs11Uri, Subject
+from opensighub.util import (
+    KeyProperties,
+    KeyType,
+    MlDsaParameterSet,
+    OpensighubError,
+    Pkcs11Object,
+    Pkcs11Uri,
+    Subject,
+)
 
 
 def test_openssl_encode_subject_escapes():
@@ -69,3 +78,45 @@ def test_openssl_error_redacts_pin_from_stderr(subprocess_fake_run):
         OpenSSL.pubkey_hash(uri)
     assert "1234" not in str(e.value)
     assert "pin-value=***" in str(e.value)
+
+
+def test_p11_kit_ensure_features(fake_p11_kit):
+    fake_p11_kit("usage: p11-kit generate-keypair {--bits=<n>|--parameter-set=<set>}")
+    P11Kit.ensure_features([P11Kit.Feature.PARAMETER_SET])
+
+
+def test_p11_kit_ensure_features_raises(fake_p11_kit):
+    fake_p11_kit("usage: p11-kit generate-keypair {--bits=<n>|--curve=<name>}")
+    with pytest.raises(
+        OpensighubError,
+        match=re.escape(
+            "p11-kit does not support parameter set for the key generation (--parameter-set)"
+        ),
+    ):
+        P11Kit.ensure_features([P11Kit.Feature.PARAMETER_SET])
+
+
+@pytest.mark.parametrize(
+    ("properties", "args"),
+    [
+        (KeyProperties(bits=2048), ["--type", "rsa", "--bits", "2048"]),
+        (
+            KeyProperties(KeyType.ECDSA, curve="secp256r1"),
+            ["--type", "ecdsa", "--curve", "secp256r1"],
+        ),
+        (
+            KeyProperties(KeyType.ML_DSA, parameter_set=MlDsaParameterSet.ML_DSA_44),
+            ["--type", "ml-dsa", "--parameter-set", "44"],
+        ),
+        (
+            KeyProperties(KeyType.ML_DSA, parameter_set=MlDsaParameterSet.ML_DSA_65),
+            ["--type", "ml-dsa", "--parameter-set", "65"],
+        ),
+        (
+            KeyProperties(KeyType.ML_DSA, parameter_set=MlDsaParameterSet.ML_DSA_87),
+            ["--type", "ml-dsa", "--parameter-set", "87"],
+        ),
+    ],
+)
+def test_p11_kit_encode_key_properties(properties, args):
+    assert P11Kit._encode_key_properties(properties) == args
