@@ -8,12 +8,15 @@ import os
 import re
 import secrets
 import subprocess
+import tempfile
 from collections.abc import Sequence
 from dataclasses import replace
+from enum import Enum
 from pathlib import Path
+from typing import Self
 
 from opensighub.config import RawSigningCfg, SigningKey
-from opensighub.secret import SecretList
+from opensighub.secret import SecretList, SecretStr
 from opensighub.util import (
     BasicConstraints,
     KeyProperties,
@@ -24,6 +27,7 @@ from opensighub.util import (
     Pkcs11ObjectType,
     Pkcs11Uri,
     Subject,
+    run_tool,
 )
 
 logger = logging.getLogger("opensighub")
@@ -408,3 +412,78 @@ class P11Kit:
         if result.stderr:
             logger.debug(cmd.redact(result.stderr.decode().strip()))
         return result
+
+
+class Swugenerator:
+    """Wrap the swugenerator command line tool."""
+
+    class Feature(Enum):
+        SIGN_COMMAND = ("sign command", (0, 6))
+        OPENSSL_PROVIDER = ("OpenSSL provider", (0, 7))
+        MULTIPLE_SIGNERS = ("CMS signing with several signers", (0, 8))
+
+        def __init__(self, description: str, min_version: tuple[int, ...]):
+            self.description = description
+            self.min_version = min_version
+
+        def __str__(self) -> str:
+            return f"{self.description} (>= {'.'.join(map(str, self.min_version))})"
+
+    def __init__(self, executable: Path, version: tuple[int, ...]):
+        self.executable = executable
+        self.version = version
+
+    @classmethod
+    def from_executable(cls, executable: Path) -> Self:
+        return cls(executable, cls._detect_version(executable))
+
+    def ensure_features(self, features: list[Feature]) -> None:
+        if missing := [feature for feature in features if not self._supports(feature)]:
+            required = ", ".join(map(str, missing))
+            raise OpensighubError(
+                f"swugenerator {'.'.join(map(str, self.version))} does not support {required}"
+            )
+
+    def sign(
+        self,
+        artifact: Path,
+        signed_artifact: Path,
+        signers: Sequence[tuple[Pkcs11Uri, Path]],
+        intermediates: Path | None = None,
+    ) -> None:
+        """Sign a swu file with the private key and certificate of each signer.
+
+        Intermediates of all signers are embedded into the CMS structure.
+        """
+        specs = [["CMS", key_uri.secret_str(), str(cert)] for key_uri, cert in signers]
+        if intermediates is not None:
+            specs[0] += ["", str(intermediates)]
+        cmd = SecretList([str(self.executable)])
+        if self._supports(self.Feature.OPENSSL_PROVIDER):
+            cmd.extend(["-p", "pkcs11"])
+        else:
+            cmd.extend(["-g", "pkcs11", "-f", "engine"])
+        for spec in specs:
+            cmd.extend(["-k", SecretStr(",").join(spec)])
+        cmd.extend(["-o", str(signed_artifact.resolve()), "sign", "-i", str(artifact.resolve())])
+        logger.debug("%s", " ".join([str(arg) for arg in cmd]))
+        with tempfile.TemporaryDirectory() as tmp_working_dir:
+            run_tool(cmd, cwd=tmp_working_dir)
+
+    def _supports(self, feature: Feature) -> bool:
+        return self.version >= feature.min_version
+
+    @staticmethod
+    def _detect_version(executable: Path) -> tuple[int, ...]:
+        try:
+            output = subprocess.run(
+                [str(executable), "--help"], check=True, capture_output=True, text=True, timeout=30
+            ).stdout
+            match = re.search(r"^SWU Package Generator .* (\d+(?:\.\d+)*)", output, re.MULTILINE)
+            if match is None:
+                raise ValueError("no version in help text")
+        except FileNotFoundError as e:
+            raise OpensighubError(f"{executable} not found") from e
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            raise OpensighubError(f"Failed to get version of {executable}: {e}") from e
+        return tuple(int(part) for part in match[1].split("."))

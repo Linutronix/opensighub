@@ -32,14 +32,14 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
         pkcs11_uri=Pkcs11Uri(
             token="SoftHSM",
             object="habSRK1CA",
-            qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+            qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
         )
     )
     srk2 = SigningKey(
         pkcs11_uri=Pkcs11Uri(
             token="SoftHSM",
             object="habSRK2CA",
-            qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+            qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
         )
     )
     assert cfg == Config(
@@ -66,21 +66,21 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="habIMG11",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 )
             ),
             "acme-2025-kernelmodules": SigningKey(
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="habIMG11",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 )
             ),
             "acme-2025-hab4-img": SigningKey(
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="habIMG11",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 ),
                 issuer=srk1,
             ),
@@ -88,7 +88,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="habCSF11",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 ),
                 issuer=srk1,
             ),
@@ -96,21 +96,21 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="ta-root-key",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 )
             ),
             "acme-2025-rpi-boot": SigningKey(
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="rpi-boot-key",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 )
             ),
             "acme-2025-swu": SigningKey(
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="SWU",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 )
             ),
         },
@@ -120,7 +120,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="habIMG11",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                        qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                     )
                 ),
                 variables={
@@ -129,7 +129,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                             pkcs11_uri=Pkcs11Uri(
                                 token="SoftHSM",
                                 object="habIMG11",
-                                qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                                qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                             )
                         ),
                         attributes=["BOOTSERVICE_ACCESS", "NON_VOLATILE"],
@@ -142,7 +142,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="habIMG11",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                        qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                     )
                 ),
             ),
@@ -151,7 +151,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="habIMG11",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                        qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                     ),
                     issuer=srk1,
                 ),
@@ -159,7 +159,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="habCSF11",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                        qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                     ),
                     issuer=srk1,
                 ),
@@ -170,7 +170,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="ta-root-key",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                        qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                     )
                 ),
                 alg_hash="sha256",
@@ -182,7 +182,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="rpi-boot-key",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                        qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                     )
                 ),
                 alg_hash="sha256",
@@ -190,13 +190,15 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                 salt_len=None,
             ),
             swu=SwuSigningCfg(
-                key=SigningKey(
-                    pkcs11_uri=Pkcs11Uri(
-                        token="SoftHSM",
-                        object="SWU",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                keys=[
+                    SigningKey(
+                        pkcs11_uri=Pkcs11Uri(
+                            token="SoftHSM",
+                            object="SWU",
+                            qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
+                        )
                     )
-                )
+                ]
             ),
         ),
     )
@@ -284,7 +286,7 @@ def test_remove_signing_key_drops_from_signing_keys(unit_config):
 def test_remove_signing_key_keeps_sections(unit_config):
     for key_id in ("acme-2025-swu", "acme-2025-uefi", "acme-2025-ta-root"):
         unit_config.remove_signing_key(key_id)
-    assert unit_config.swu == SwuSigningCfg(key=None)
+    assert unit_config.swu == SwuSigningCfg()
     assert unit_config.uefi.key is None
     assert unit_config.uefi.variables["myvar"].key is None
     assert unit_config.uefi.variables["myvar"].guid == "5feb76ef-8320-47b1-ba80-1e23b8a25286"
@@ -453,7 +455,7 @@ def test_config_selects_profile(profiles_config_dict):
     cfg = Config.from_dict(profiles_config_dict)
     cfg.select_profile("product1")
     assert cfg.uefi.key.cfg_id == "product1-key"
-    assert cfg.swu.key.cfg_id == "product1-key"
+    assert cfg.swu.keys == [cfg.signing_keys["product1-key"]]
 
 
 def test_config_unknown_profile_raises(profiles_config_dict):
@@ -500,11 +502,26 @@ def test_config_invalid_key_id_raises(profiles_config_dict):
         Config.from_dict(profiles_config_dict)
 
 
+def test_swu_multiple_keys(profiles_config_dict):
+    data = profiles_config_dict | {"swu": {"key": ["default-key", "product1-key"]}}
+    cfg = Config.from_dict(data)
+    assert [key.cfg_id for key in cfg.swu.keys] == ["default-key", "product1-key"]
+    assert cfg.to_dict()["swu"] == {"key": ["default-key", "product1-key"]}
+    cfg.remove_signing_key("default-key")
+    assert cfg.to_dict()["swu"] == {"key": "product1-key"}
+
+
+def test_swu_duplicate_key_raises(profiles_config_dict):
+    data = profiles_config_dict | {"swu": {"key": ["default-key", "default-key"]}}
+    with pytest.raises(OpensighubError, match="Invalid config: Duplicate swu key entry"):
+        Config.from_dict(data)
+
+
 def test_remove_signing_key_clears_all_profiles(profiles_config_dict):
     cfg = Config.from_dict(profiles_config_dict)
     cfg.remove_signing_key("product1-key")
     assert cfg.profiles["product1"].uefi == UefiSigningCfg(key=None)
-    assert cfg.profiles["product1"].swu == SwuSigningCfg(key=None)
+    assert cfg.profiles["product1"].swu == SwuSigningCfg()
     assert cfg.uefi.key.cfg_id == "default-key"
 
 
@@ -520,7 +537,7 @@ def test_config_signer_sections_without_key_round_trip():
     cfg = Config.from_dict(data)
     assert cfg.uefi.key is None
     assert cfg.uefi.variables["db"].key is None
-    assert cfg.swu.key is None
+    assert cfg.swu.keys == []
     assert cfg.kernel_modules.key is None
     assert cfg.rpi.key is None
     out = cfg.to_dict()
@@ -533,8 +550,8 @@ def test_config_signer_sections_without_key_round_trip():
 
 def test_verified():
     key = SigningKey(pkcs11_uri=Pkcs11Uri(token="t", object="k"), cfg_id_init="k")
-    assert SwuSigningCfg(key=None).verified() is None
-    swu = SwuSigningCfg(key=key)
+    assert SwuSigningCfg().verified() is None
+    swu = SwuSigningCfg(keys=[key])
     assert swu.verified() is swu
     assert Hab4SigningCfg(img_key=key, csf_key=None).verified() is None
     verified_hab4 = Hab4SigningCfg(img_key=key, csf_key=key).verified()
@@ -553,7 +570,7 @@ def test_unassign_signer(profiles_config_dict):
     cfg.profiles["product1"].unassign_signer(SignerPath.UEFI)
     cfg.profiles["empty"].unassign_signer(SignerPath.HAB4_IMG_KEY)
     assert cfg.profiles["product1"].uefi == UefiSigningCfg(key=None)
-    assert cfg.profiles["product1"].swu.key.cfg_id == "product1-key"
+    assert cfg.profiles["product1"].swu.keys == [cfg.signing_keys["product1-key"]]
     assert cfg.profiles["empty"] == SignerProfile()
     assert cfg.uefi.key.cfg_id == "default-key"
 

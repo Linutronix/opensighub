@@ -167,17 +167,28 @@ class SignerCfg(Generic[K]):
 
 @dataclass(frozen=True)
 class SwuSigningCfg(SignerCfg[K]):
-    key: K
+    keys: list[SigningKey] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict, keys: dict[str, SigningKey]):
-        return SwuSigningCfg(key=keys[data["key"]] if "key" in data else None)
+        key_ids = data.get("key", [])
+        if not isinstance(key_ids, list):
+            key_ids = [key_ids]
+        if len(set(key_ids)) < len(key_ids):
+            raise ValueError("Duplicate swu key entry")
+        return SwuSigningCfg(keys=[keys[key_id] for key_id in key_ids])
 
     def to_dict(self) -> dict:
-        return {"key": self.key.cfg_id} if self.key is not None else {}
+        match [key.cfg_id for key in self.keys]:
+            case []:
+                return {}
+            case [key_id]:
+                return {"key": key_id}
+            case key_ids:
+                return {"key": key_ids}
 
     def verified(self) -> "SwuSigningCfg[SigningKey] | None":
-        if self.key is None:
+        if not self.keys:
             return None
         return cast("SwuSigningCfg[SigningKey]", self)
 
@@ -433,7 +444,7 @@ class SignerProfile:
             case SignerPath.UEFI:
                 self.uefi = replace(self.uefi, key=key) if self.uefi else UefiSigningCfg(key=key)
             case SignerPath.SWU:
-                self.swu = replace(self.swu, key=key) if self.swu else SwuSigningCfg(key=key)
+                self.swu = SwuSigningCfg(keys=[key])
             case SignerPath.KERNEL_MODULES:
                 self.kernel_modules = (
                     replace(self.kernel_modules, key=key)
@@ -441,22 +452,24 @@ class SignerProfile:
                     else LinuxModuleSigningCfg(key=key)
                 )
 
-    def key_for_signer(self, signer_path: SignerPath) -> SigningKey | None:
+    def keys_for_signer(self, signer_path: SignerPath) -> list[SigningKey]:
+        key: SigningKey | None = None
         match signer_path:
             case SignerPath.HAB4_IMG_KEY:
-                return self.hab4.img_key if self.hab4 else None
+                key = self.hab4.img_key if self.hab4 else None
             case SignerPath.HAB4_CSF_KEY:
-                return self.hab4.csf_key if self.hab4 else None
+                key = self.hab4.csf_key if self.hab4 else None
             case SignerPath.OPTEE_TA:
-                return self.optee_ta.key if self.optee_ta else None
+                key = self.optee_ta.key if self.optee_ta else None
             case SignerPath.RPI:
-                return self.rpi.key if self.rpi else None
+                key = self.rpi.key if self.rpi else None
             case SignerPath.UEFI:
-                return self.uefi.key if self.uefi else None
+                key = self.uefi.key if self.uefi else None
             case SignerPath.SWU:
-                return self.swu.key if self.swu else None
+                return self.swu.keys if self.swu else []
             case SignerPath.KERNEL_MODULES:
-                return self.kernel_modules.key if self.kernel_modules else None
+                key = self.kernel_modules.key if self.kernel_modules else None
+        return [] if key is None else [key]
 
     def unassign_signer(self, signer_path: SignerPath) -> None:
         """Remove key reference from a signer."""
@@ -472,15 +485,16 @@ class SignerProfile:
             case SignerPath.UEFI if self.uefi:
                 self.uefi = replace(self.uefi, key=None)
             case SignerPath.SWU if self.swu:
-                self.swu = replace(self.swu, key=None)
+                self.swu = SwuSigningCfg()
             case SignerPath.KERNEL_MODULES if self.kernel_modules:
                 self.kernel_modules = replace(self.kernel_modules, key=None)
 
     def remove_signing_key(self, key_id: str) -> None:
         """Remove signign key and delete references."""
+        if self.swu is not None:
+            self.swu = SwuSigningCfg(keys=[key for key in self.swu.keys if key.cfg_id != key_id])
         for signer_path in SignerPath:
-            key = self.key_for_signer(signer_path)
-            if key is not None and key.cfg_id == key_id:
+            if any(key.cfg_id == key_id for key in self.keys_for_signer(signer_path)):
                 self.unassign_signer(signer_path)
         if self.uefi is not None:
             variables = {

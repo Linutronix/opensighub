@@ -142,7 +142,7 @@ rpi:
 
 # opensighub swusign uses this key.
 swu:
-  key: acme-2025-uefi
+  key: acme-2025-uefi  # supports also a list of keys for dual signing
 
 # Optional signer profiles, each with its own signer sections.
 profiles:
@@ -248,9 +248,9 @@ guide](https://p11-glue.github.io/p11-glue/p11-kit/manual/pkcs11-conf.html#confi
 | OpenSSL | All backends eventually call into libssl; forwards to an HSM via the engine API (deprecated) or the newer provider API. | openssl, libssl3 |
 | p11-kit | Default PKCS#11 module (`libp11-kit.so.0`) loaded by libp11 and pkcs11-provider; the `p11-kit` command manages keys in `opensighub setup` and exports certificates for signing. | libp11-kit0, p11-kit-modules, p11-kit |
 | libp11 (OpenSC) | `libengine-pkcs11-openssl` provides the OpenSSL engine used by other backends on older toolchains. | libengine-pkcs11-openssl |
-| pkcs11-provider | Raw RSA signing (OPTEE TA, RPi) and newer sbsign/sign-file versions use OpenSSL's provider API instead of the engine API. | pkcs11-provider |
+| pkcs11-provider | Raw RSA signing (OPTEE TA, RPi) and newer sbsign/sign-file/swugenerator versions use OpenSSL's provider API instead of the engine API. | pkcs11-provider |
 | SoftHSM v2 | Emulates an HSM, used by `opensighub setup` and for testing. | softhsm2 |
-| swugenerator | Backs SwuSign (swupdate `.swu` files); version 0.6-1 or higher required. | swugenerator (trixie's main archive only has 0.4-1; use trixie-backports or pip) |
+| swugenerator | swupdate .swu file signing. | swugenerator |
 | sign_encrypt.py | Backs OpteeTaSign (OPTEE trusted applications); found under `optee_source/scripts/` in an OP-TEE checkout. | not packaged, ships with OP-TEE |
 | rpi-eeprom | Used by integration tests to verify RPi boot containers. | not packaged, see [raspberrypi/rpi-eeprom](https://github.com/raspberrypi/rpi-eeprom) |
 | Your HSM/Smart Card's PKCS#11 module | Each vendor ships their own `*.so` implementing the Cryptoki C API. | e.g. softhsm2, ykcs11, opensc |

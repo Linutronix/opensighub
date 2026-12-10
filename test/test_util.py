@@ -131,11 +131,14 @@ def test_pkcs11uri_masks_pin_value():
     assert "1234" not in repr(p)
 
 
-def test_pkcs11uri_pin_source_pct_decoded(tmp_path):
+@pytest.mark.parametrize("scheme", ["", "file:", "file://"])
+def test_pkcs11uri_pin_source_pct_decoded(tmp_path, scheme):
     pin_file = tmp_path / "my pin"
     pin_file.write_text("1234")
-    p = Pkcs11Uri.try_parse(f"pkcs11:token=t?pin-source={str(pin_file).replace(' ', '%20')}")
-    assert p.qattr.pin_source == str(pin_file)
+    p = Pkcs11Uri.try_parse(
+        f"pkcs11:token=t?pin-source={scheme}{str(pin_file).replace(' ', '%20')}"
+    )
+    assert p.qattr.pin_source == f"{scheme}{pin_file}"
     assert p.pin_source_content() == b"1234\n"
 
 

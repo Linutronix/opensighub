@@ -17,8 +17,8 @@ import pytest
 import yaml
 
 from opensighub.config import Config
-from opensighub.tools import OpenSSL, P11Kit
-from opensighub.util import BasicConstraints, Pkcs11ObjectType, Subject
+from opensighub.tools import OpenSSL, P11Kit, Swugenerator
+from opensighub.util import BasicConstraints, OpensighubError, Pkcs11ObjectType, Subject
 
 
 def pytest_collection_modifyitems(items):
@@ -152,6 +152,22 @@ def softhsm(softhsm2_conf, project_root_path):
     _enroll_softhsm(project_root_path)
 
 
+@contextlib.contextmanager
+def skip_if_unsupported():
+    try:
+        yield
+    except OpensighubError as e:
+        pytest.skip(str(e))
+
+
+@pytest.fixture
+def swugenerator_multi_signer():
+    """Skips the test if swugenerator does not support several signers."""
+    swugenerator = Swugenerator.from_executable(Path("swugenerator"))
+    with skip_if_unsupported():
+        swugenerator.ensure_features([Swugenerator.Feature.MULTIPLE_SIGNERS])
+
+
 @pytest.fixture(scope="session")
 def softhsm_shared(softhsm2_conf_shared, project_root_path):
     """Token enrolled once per test session. Use for tests that only read/sign."""
@@ -281,25 +297,25 @@ def swu_file(build_dir):
 def signing_config_yaml_block(sample_pin_file):
     return f"""signing-keys:
   acme-2025-hab4-srk1:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habSRK1CA?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habSRK1CA?pin-source=file:{sample_pin_file}"
   acme-2025-hab4-srk2:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habSRK2CA?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habSRK2CA?pin-source=file:{sample_pin_file}"
   acme-2025-uefi:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source=file:{sample_pin_file}"
   acme-2025-kernelmodules:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source=file:{sample_pin_file}"
   acme-2025-hab4-img:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source=file:{sample_pin_file}"
     issuer: acme-2025-hab4-srk1
   acme-2025-hab4-csf:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habCSF11?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habCSF11?pin-source=file:{sample_pin_file}"
     issuer: acme-2025-hab4-srk1
   acme-2025-ta-root:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=ta-root-key?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=ta-root-key?pin-source=file:{sample_pin_file}"
   acme-2025-rpi-boot:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=rpi-boot-key?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=rpi-boot-key?pin-source=file:{sample_pin_file}"
   acme-2025-swu:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=SWU?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=SWU?pin-source=file:{sample_pin_file}"
 
 uefi:
   key: acme-2025-uefi
@@ -471,3 +487,24 @@ def hanging_sbsign(tmp_path, monkeypatch):
     sbsign.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     return calls
+
+
+@pytest.fixture
+def fake_swugenerator(tmp_path, monkeypatch):
+    """Factory to put a swugenerator of given version on PATH. The returned file holds the
+    arguments of its last call."""
+
+    def create(version):
+        bin_dir = tmp_path / "fake-bin"
+        bin_dir.mkdir()
+        args = tmp_path / "swugenerator-args"
+        swugenerator = bin_dir / "swugenerator"
+        swugenerator.write_text(
+            f'#!/bin/sh\necho "$@" > {shlex.quote(str(args))}\n'
+            f"echo 'SWU Package Generator for SWUpdate {version}'\n"
+        )
+        swugenerator.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        return args
+
+    return create

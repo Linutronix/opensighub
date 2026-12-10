@@ -199,12 +199,13 @@ def _confirm_assign_key(
                 assume_yes,
             )
             continue
-        current = config.signer_profile(signer.profile).key_for_signer(signer.path)
-        if current is not None and current.cfg_id != key_id:
+        keys = config.signer_profile(signer.profile).keys_for_signer(signer.path)
+        current = [key.cfg_id for key in keys]
+        if current and current != [key_id]:
+            used = " and ".join(f"'{cfg_id}'" for cfg_id in current)
             confirm_yn(
-                f"signer '{signer}' uses key '{current.cfg_id}', replace it with '{key_id}'",
-                f"Signer '{signer}' already uses key '{current.cfg_id}'. Pass -y/--yes to "
-                "replace it.",
+                f"signer '{signer}' uses key {used}, replace it with '{key_id}'",
+                f"Signer '{signer}' already uses key {used}. Pass -y/--yes to replace it.",
                 assume_yes,
             )
 
@@ -327,12 +328,13 @@ def setup_unassign(config: Config, signers: Sequence[QualifiedSignerPath]) -> No
         raise OpensighubError("Config has no source path to save to")
     for signer in signers:
         profile = config.signer_profile(signer.profile)
-        current = profile.key_for_signer(signer.path)
-        if current is None:
+        current = profile.keys_for_signer(signer.path)
+        if not current:
             logger.info(f"Signer '{signer}' has no key assigned.")
             continue
         profile.unassign_signer(signer.path)
-        logger.info(f"Key '{current.cfg_id}' unassigned from signer '{signer}'.")
+        for key in current:
+            logger.info(f"Key '{key.cfg_id}' unassigned from signer '{signer}'.")
     config.save()
 
 

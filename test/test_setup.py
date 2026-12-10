@@ -111,7 +111,7 @@ def test_setup_delkey_removes_key_from_token_and_config(
         "delkey-integration-test",
         KeyProperties(),
         token="SoftHSM",
-        pin_source=str(sample_pin_file),
+        pin_source=f"file:{sample_pin_file}",
     )
     assert "delkey-integration-test" in unit_config.signing_keys
 
@@ -152,7 +152,7 @@ def test_setup_importcert_replaces_certificate(softhsm, unit_config, tmp_path, s
         "importcert-integration-test",
         KeyProperties(),
         token="SoftHSM",
-        pin_source=str(sample_pin_file),
+        pin_source=f"file:{sample_pin_file}",
     )
     key_uri = unit_config.signing_keys["importcert-integration-test"].pkcs11_uri
 
@@ -360,7 +360,7 @@ def test_setup_genkey_creates_profile_with_yes(softhsm, unit_config, tmp_path, s
         "product1-uefi",
         KeyProperties(),
         token="SoftHSM",
-        pin_source=str(sample_pin_file),
+        pin_source=f"file:{sample_pin_file}",
         use_for=[
             QualifiedSignerPath.parse("product1/uefi"),
             QualifiedSignerPath.parse("product1/swu"),
@@ -368,7 +368,7 @@ def test_setup_genkey_creates_profile_with_yes(softhsm, unit_config, tmp_path, s
         assume_yes=True,
     )
     assert unit_config.profiles["product1"].uefi.key.cfg_id == "product1-uefi"
-    assert unit_config.profiles["product1"].swu.key.cfg_id == "product1-uefi"
+    assert unit_config.profiles["product1"].swu.keys == [unit_config.signing_keys["product1-uefi"]]
     assert unit_config.default_profile.uefi.key.cfg_id != "product1-uefi"
 
 
@@ -378,7 +378,7 @@ def _setup_genkey_ec(config, key_id, pin_file, **kwargs):
         key_id,
         KeyProperties(key_type=KeyType.ECDSA, curve="secp256r1"),
         token="SoftHSM",
-        pin_source=str(pin_file),
+        pin_source=f"file:{pin_file}",
         **kwargs,
     )
 

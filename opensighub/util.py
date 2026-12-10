@@ -233,7 +233,8 @@ class Pkcs11Uri(Pkcs11UriAttrs):
 
     def pin_source_content(self) -> bytes:
         if self.qattr is not None and self.qattr.pin_source is not None:
-            return (Path(self.qattr.pin_source).read_text() + "\n").encode()
+            pin_file = Path(self.qattr.pin_source.removeprefix("file:"))
+            return (pin_file.read_text() + "\n").encode()
         return b""
 
     def provides_pin(self) -> bool:
