@@ -281,25 +281,25 @@ def swu_file(build_dir):
 def signing_config_yaml_block(sample_pin_file):
     return f"""signing-keys:
   acme-2025-hab4-srk1:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habSRK1CA?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habSRK1CA?pin-source=file:{sample_pin_file}"
   acme-2025-hab4-srk2:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habSRK2CA?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habSRK2CA?pin-source=file:{sample_pin_file}"
   acme-2025-uefi:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source=file:{sample_pin_file}"
   acme-2025-kernelmodules:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source=file:{sample_pin_file}"
   acme-2025-hab4-img:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habIMG11?pin-source=file:{sample_pin_file}"
     issuer: acme-2025-hab4-srk1
   acme-2025-hab4-csf:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=habCSF11?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=habCSF11?pin-source=file:{sample_pin_file}"
     issuer: acme-2025-hab4-srk1
   acme-2025-ta-root:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=ta-root-key?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=ta-root-key?pin-source=file:{sample_pin_file}"
   acme-2025-rpi-boot:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=rpi-boot-key?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=rpi-boot-key?pin-source=file:{sample_pin_file}"
   acme-2025-swu:
-    pkcs11_uri: "pkcs11:token=SoftHSM;object=SWU?pin-source={sample_pin_file}"
+    pkcs11_uri: "pkcs11:token=SoftHSM;object=SWU?pin-source=file:{sample_pin_file}"
 
 uefi:
   key: acme-2025-uefi

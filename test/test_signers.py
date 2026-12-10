@@ -357,7 +357,7 @@ def chain_config(softhsm, tmp_path, sample_pin_file):
             key_id,
             KeyProperties(bits=2048),
             token="SoftHSM",
-            pin_source=str(sample_pin_file),
+            pin_source=f"file:{sample_pin_file}",
             use_for=use_for,
             issuer=issuer,
             basic_constraints=basic_constraints,

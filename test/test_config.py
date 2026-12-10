@@ -32,14 +32,14 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
         pkcs11_uri=Pkcs11Uri(
             token="SoftHSM",
             object="habSRK1CA",
-            qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+            qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
         )
     )
     srk2 = SigningKey(
         pkcs11_uri=Pkcs11Uri(
             token="SoftHSM",
             object="habSRK2CA",
-            qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+            qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
         )
     )
     assert cfg == Config(
@@ -66,21 +66,21 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="habIMG11",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 )
             ),
             "acme-2025-kernelmodules": SigningKey(
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="habIMG11",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 )
             ),
             "acme-2025-hab4-img": SigningKey(
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="habIMG11",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 ),
                 issuer=srk1,
             ),
@@ -88,7 +88,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="habCSF11",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 ),
                 issuer=srk1,
             ),
@@ -96,21 +96,21 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="ta-root-key",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 )
             ),
             "acme-2025-rpi-boot": SigningKey(
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="rpi-boot-key",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 )
             ),
             "acme-2025-swu": SigningKey(
                 pkcs11_uri=Pkcs11Uri(
                     token="SoftHSM",
                     object="SWU",
-                    qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                    qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                 )
             ),
         },
@@ -120,7 +120,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="habIMG11",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                        qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                     )
                 ),
                 variables={
@@ -129,7 +129,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                             pkcs11_uri=Pkcs11Uri(
                                 token="SoftHSM",
                                 object="habIMG11",
-                                qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                                qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                             )
                         ),
                         attributes=["BOOTSERVICE_ACCESS", "NON_VOLATILE"],
@@ -142,7 +142,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="habIMG11",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                        qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                     )
                 ),
             ),
@@ -151,7 +151,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="habIMG11",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                        qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                     ),
                     issuer=srk1,
                 ),
@@ -159,7 +159,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="habCSF11",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                        qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                     ),
                     issuer=srk1,
                 ),
@@ -170,7 +170,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="ta-root-key",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                        qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                     )
                 ),
                 alg_hash="sha256",
@@ -182,7 +182,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="rpi-boot-key",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                        qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                     )
                 ),
                 alg_hash="sha256",
@@ -194,7 +194,7 @@ def test_config(unit_config_yaml, sample_pin_file, repo_pubkey_file):
                     pkcs11_uri=Pkcs11Uri(
                         token="SoftHSM",
                         object="SWU",
-                        qattr=Pkcs11UriQattr(pin_source=str(sample_pin_file)),
+                        qattr=Pkcs11UriQattr(pin_source=f"file:{sample_pin_file}"),
                     )
                 )
             ),
